@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+/*
+  Mafia Online: noir palette.
+  One dark ground (warm black), one light (ivory), one accent (antique gold).
+  Role colours appear only on role cards and role-specific moments.
+*/
+:root {
+  --noir: #0e0d0c;       /* page ground */
+  --noir-2: #181614;     /* raised surface */
+  --noir-3: #24211d;     /* pressed / selected surface */
+  --ivory: #efe7d8;      /* text and light fields */
+  --ivory-dim: #b5ab9b;  /* secondary text on noir (8:1) */
+  --gold: #c9a45c;       /* the accent: actions, focus, the reveal rim */
+  --gold-hi: #dcbb78;
+  --mafia: #9e2a2b;      /* oxblood */
+  --doctor: #8fae94;     /* sage */
+  --detective: #86a1c4;  /* steel blue */
+  --villager: #e4d8c2;   /* parchment */
+  --danger: #d9614c;
+
+  --background: var(--noir);
+  --foreground: var(--ivory);
+  --primary: var(--gold);
+  --primary-foreground: var(--noir);
+  --ring: var(--gold);
+  --radius: 999px;
+
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --gutter: clamp(1rem, 3vw, 2.5rem);
+}
+
+@theme inline {
+  --color-noir: var(--noir);
+  --color-noir-2: var(--noir-2);
+  --color-noir-3: var(--noir-3);
+  --color-ivory: var(--ivory);
+  --color-ivory-dim: var(--ivory-dim);
+  --color-gold: var(--gold);
+  --color-gold-hi: var(--gold-hi);
+  --color-mafia: var(--mafia);
+  --color-doctor: var(--doctor);
+  --color-detective: var(--detective);
+  --color-villager: var(--villager);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-body), system-ui, sans-serif;
+  --font-serif: var(--font-display), Georgia, serif;
+}
+
+html { -webkit-text-size-adjust: 100%; background: var(--noir); }
+
+/* html carries the colour; body stays transparent so fixed background layers (MicroSlats) show through */
+body {
+  background: transparent;
+  color: var(--ivory);
+  font-family: var(--font-sans);
+  font-size: 1.0625rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Display type: Fraunces at its large optical size, tight and elegant */
+.display {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-optical-sizing: auto;
+  line-height: 0.95;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
+
+::selection { background: var(--gold); color: var(--noir); }
+
+:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+/* Buttons respond on press, not on release */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 56px;
+  padding: 0 1.75rem;
+  border-radius: var(--radius);
+  font-weight: 650;
+  font-size: 1.0625rem;
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform 140ms var(--ease-out), background-color 160ms ease, color 160ms ease, opacity 160ms ease;
+  cursor: pointer;
+}
+.btn:active:not(:disabled) { transform: scale(0.97); transition-duration: 60ms; }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn-gold { background: var(--gold); color: var(--noir); }
+.btn-gold:hover:not(:disabled) { background: var(--gold-hi); }
+.btn-ivory { background: var(--ivory); color: var(--noir); }
+.btn-ghost { background: var(--noir-2); color: var(--ivory); }
+.btn-ghost:hover:not(:disabled) { background: var(--noir-3); }
+
+/* A choosable player row on phones: big, thumb-friendly */
+.choice {
+  display: flex;
+  width: 100%;
+  min-height: 60px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0 1.25rem;
+  border-radius: 18px;
+  background: var(--noir-2);
+  color: var(--ivory);
+  font-size: 1.15rem;
+  font-weight: 600;
+  text-align: left;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, transform 120ms var(--ease-out);
+}
+.choice:active { transform: scale(0.985); }
+.choice[aria-pressed="true"] { background: var(--ivory); color: var(--noir); }
+
+/* No text selection or iOS callout while pressing and holding a card */
+.no-callout { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .btn:active, .choice, .choice:active { transition: none; transform: none; }
+}

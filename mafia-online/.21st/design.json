@@ -1,0 +1,14 @@
+{
+  "product": "Mafia Online",
+  "stack": "Next.js 15 App Router, Tailwind v4, TypeScript, custom Node server with Socket.IO",
+  "tokens": "src/app/globals.css (:root)",
+  "decisions": [
+    "Noir palette: warm black #0e0d0c, ivory #efe7d8, antique gold #c9a45c accent; role colours oxblood (mafia), sage (doctor), steel blue (detective), parchment (villager) only on role moments",
+    "Type: Fraunces display serif, Bricolage Grotesque body",
+    "Character reveal: blob-frontend BlobReveal v2 fluid engine with an added press-and-hold mode (grows from the fingertip, full at ~1.2s, closes in ~0.2s), gold rim",
+    "Host start button: 21st Depot order button re-skinned (van delivers the sealed character cards)",
+    "Front page: 21st asteroid-belt-planet hero, 21st animated-video-on-scroll with a real recorded game",
+    "Host background: React Bits MicroSlats in noir and gold, dimmer at night",
+    "Buttons fully round and flat; no shadows at rest"
+  ]
+}
