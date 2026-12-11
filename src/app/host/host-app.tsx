@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import DepotOrderButton from "@/components/ui/depot-order-button";
+import { EjectScene, WinReveal } from "@/components/game-moments";
 import MicroSlats from "@/components/MicroSlats/MicroSlats";
 import { ROLE_INFO } from "@/game/roles";
 import { MAX_PLAYERS, MIN_PLAYERS, type HostView, type Role, type Settings } from "@/game/types";
@@ -443,6 +444,12 @@ function BigTimer({ view }: { view: HostView }) {
 
 function Stage({ view }: { view: HostView }) {
   const s = getSocket();
+  // the two big moments play once each, then give way to the normal screen
+  const [ejectSeen, setEjectSeen] = useState<number | null>(null);
+  const [winSeen, setWinSeen] = useState(false);
+  useEffect(() => {
+    if (view.phase !== "over") setWinSeen(false);
+  }, [view.phase]);
   const advance = () => s.emit("host:advance");
   const alive = view.players.filter((p) => p.alive);
   const killed = view.players.find((p) => p.id === view.dawn?.killed);
@@ -491,8 +498,25 @@ function Stage({ view }: { view: HostView }) {
       break;
   }
 
+  const winners =
+    view.phase === "over" && view.winner
+      ? view.players.filter((p) => (view.winner === "mafia" ? p.role === "mafia" : p.role && p.role !== "mafia")).map((p) => p.name)
+      : [];
+
   return (
     <div className="mt-8 grid flex-1 gap-10 lg:grid-cols-12 lg:gap-14">
+      {view.phase === "result" && view.voteResult && ejectSeen !== view.round && (
+        <EjectScene
+          key={`eject-${view.round}`}
+          name={out?.name ?? null}
+          role={view.voteResult.revealedRole}
+          tie={view.voteResult.tie}
+          onDone={() => setEjectSeen(view.round)}
+        />
+      )}
+      {view.phase === "over" && view.winner && !winSeen && (
+        <WinReveal winner={view.winner} winners={winners} onDone={() => setWinSeen(true)} />
+      )}
       <section className="flex flex-col lg:col-span-7">
         <h1 className="display text-[clamp(3.6rem,8vw,8rem)]">{title}</h1>
         {lead && <p className="mt-6 max-w-[34ch] text-[clamp(1.4rem,2.4vw,2.2rem)] font-semibold leading-[1.25]">{lead}</p>}

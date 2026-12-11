@@ -17,7 +17,10 @@ const css = (name: string) => getComputedStyle(document.documentElement).getProp
  * Drawn in a box of height h, centred on cx, starting at y0. Two passes:
  * "body" is the solid silhouette, "detail" the accents that get their own colour.
  */
-function drawFigure(ctx: CanvasRenderingContext2D, role: Role, cx: number, y0: number, h: number, pass: Pass) {
+/** "neutral" is a plain figure with no role props, for when a role must stay secret. */
+export type FigureKind = Role | "neutral";
+
+export function drawFigure(ctx: CanvasRenderingContext2D, role: FigureKind, cx: number, y0: number, h: number, pass: Pass) {
   const u = h / 100; // 1 unit = 1% of figure height
   const P = (x: number, y: number): [number, number] => [cx + x * u, y0 + y * u];
   ctx.save();
@@ -51,7 +54,12 @@ function drawFigure(ctx: CanvasRenderingContext2D, role: Role, cx: number, y0: n
     ctx.stroke();
   };
 
-  if (role === "mafia") {
+  if (role === "neutral") {
+    if (pass === "body") {
+      head(9.5, 21);
+      torso(36, 25, 18);
+    }
+  } else if (role === "mafia") {
     if (pass === "body") {
       head(9, 23);
       torso(37, 30, 20);

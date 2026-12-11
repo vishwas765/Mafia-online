@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import HoldReveal from "@/components/hold-reveal";
+import { EjectScene, WinReveal } from "@/components/game-moments";
 import { ROLE_INFO } from "@/game/roles";
 import type { PlayerView, Role } from "@/game/types";
 import { drawBack, drawFace, drawNoteFace } from "@/lib/card-art";
@@ -147,6 +148,32 @@ function Center({ title, children }: { title: string; children?: React.ReactNode
 
 function Game({ view }: { view: PlayerView }) {
   const { me, phase } = view;
+  const [ejectSeen, setEjectSeen] = useState<number | null>(null);
+  const [winSeen, setWinSeen] = useState(false);
+  useEffect(() => {
+    if (phase !== "over") setWinSeen(false);
+  }, [phase]);
+
+  // big moments first, for everyone (including players who are out)
+  if (phase === "result" && view.voteResult && ejectSeen !== view.round) {
+    const out = view.players.find((p) => p.id === view.voteResult?.eliminated);
+    return (
+      <EjectScene
+        key={`eject-${view.round}`}
+        name={out?.name ?? null}
+        role={view.voteResult.revealedRole}
+        tie={view.voteResult.tie}
+        onDone={() => setEjectSeen(view.round)}
+      />
+    );
+  }
+  if (phase === "over" && view.winner && !winSeen) {
+    const winners = (view.allRoles ?? [])
+      .filter((r) => (view.winner === "mafia" ? r.role === "mafia" : r.role !== "mafia"))
+      .map((r) => r.name);
+    return <WinReveal winner={view.winner} winners={winners} onDone={() => setWinSeen(true)} />;
+  }
+
   if (phase === "lobby") return <Lobby view={view} />;
   if (phase === "reveal") return <Reveal view={view} />;
   if (phase === "over") return <Over view={view} />;

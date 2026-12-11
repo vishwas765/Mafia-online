@@ -131,3 +131,14 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .btn, .btn:active, .choice, .choice:active { transition: none; transform: none; }
 }
+
+/* Game-over reveal (after the particle-animation component by @kedhareswer on 21st):
+   the winning word's letters stretch tall and squash back, one after another. */
+@keyframes char-scale {
+  0% { scale: 1 0.1; }
+  50% { scale: 1 var(--max-scale, 1.5); }
+  100% { scale: 1 0.1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .char-scale { animation: none !important; scale: 1 1 !important; }
+}

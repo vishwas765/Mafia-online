@@ -151,7 +151,8 @@ function templateLine(room: Room, bot: Player): Omit<ChatLine, "id" | "botId" | 
       return { text: `I'm the detective. I checked ${name(hit.target)}. Mafia.`, accuses: hit.target, claim: { target: hit.target, isMafia: true } };
     if (hit) return { text: `I said it already. ${name(hit.target)} is mafia. Vote with me.`, accuses: hit.target };
   }
-  const exclude = new Set([...k.knownGood, ...(bot.role === "mafia" ? k.mates : [])]);
+  // never accuse yourself (or, as mafia, a teammate)
+  const exclude = new Set([bot.id, ...k.knownGood, ...(bot.role === "mafia" ? k.mates : [])]);
   const loud = mostAccused(room, exclude);
   const pool = alive.filter((p) => !exclude.has(p.id)).map((p) => p.id);
   const target = (room.settings.botSkill === "sharp" && loud && Math.random() < 0.5 ? loud : rnd(pool)) ?? rnd(alive.map((p) => p.id));
