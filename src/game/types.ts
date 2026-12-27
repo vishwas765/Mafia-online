@@ -34,6 +34,8 @@ export interface Settings {
   theme: Theme;
   /** "sharp" bots act on what they learn (detective claims, revealed roles); "easy" bots mostly guess. */
   botSkill: "easy" | "sharp";
+  /** Voice room: may the mafia whisper to each other at night? */
+  mafiaNightVoice: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -47,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   revealOnElimination: true,
   theme: "village",
   botSkill: "sharp",
+  mafiaNightVoice: true,
 };
 
 export const MIN_PLAYERS = 4;
@@ -89,6 +92,10 @@ export interface PublicPlayer {
   bot?: boolean;
   /** Only set when it is allowed to be public (voted out with reveal on, or game over). */
   role?: Role;
+  /** The player who made the room and holds the host controls. */
+  host?: boolean;
+  /** In the voice room right now, and whether their mic is muted. */
+  voice?: { epoch: number; muted: boolean };
 }
 
 export interface HostView {
@@ -116,6 +123,26 @@ export interface HostView {
   review: RoundRecord[] | null; // only when phase === "over"
   /** What the bots said out loud today (public). */
   chat: PublicChat[];
+}
+
+/** Host controls, sent only to the host's own seat (and the host's big screen). All of it is public-safe. */
+export interface HostControls {
+  joinUrl: string;
+  settings: Settings;
+  canStart: boolean;
+  startBlocker: string | null;
+  plannedRoles: { mafia: number; doctor: number; detective: number; villager: number };
+  progress: { done: number; total: number } | null;
+}
+
+/** Who this phone may talk to and hear in the voice room right now. Decided by the server. */
+export interface VoiceRules {
+  /** playerId -> may I send my voice to them / may I hear them */
+  links: Record<string, { send: boolean; recv: boolean }>;
+  /** One plain line for the voice bar. Same wording on every phone in the same situation. */
+  note: string;
+  /** Can anyone hear me at all right now? */
+  canTalk: boolean;
 }
 
 export interface PublicChat {
@@ -173,15 +200,32 @@ export interface PlayerView {
   /** Everyone's roles: dead players (if allowed) and everyone at game over. */
   allRoles: { name: string; role: Role }[] | null;
   chat: PublicChat[];
+  /** Only on the host's own phone. */
+  host: HostControls | null;
+  voice: VoiceRules;
 }
 
 /* ---------- socket messages ---------- */
 
 export interface ClientToServer {
+  /** With a name, the host also takes a seat and plays from this device. */
   "host:create": (
-    p: { accessToken?: string },
-    ack: (r: { ok: true; code: string; hostToken: string } | { ok: false; error: "signin" }) => void
+    p: { accessToken?: string; name?: string },
+    ack: (
+      r: { ok: true; code: string; hostToken: string; token?: string } | { ok: false; error: "signin" | string }
+    ) => void
   ) => void;
+  /** The big-screen host takes a seat on this device. */
+  "host:sit": (p: { name: string }, ack: (r: { ok: true; token: string } | { ok: false; error: string }) => void) => void;
+  /** A view-only big screen: no controls. */
+  "watch:join": (p: { code: string }, ack: (r: { ok: boolean }) => void) => void;
+  "voice:join": (
+    p: Record<string, never>,
+    ack: (r: { ok: true; epoch: number; iceServers: { urls: string | string[]; username?: string; credential?: string }[] } | { ok: false }) => void
+  ) => void;
+  "voice:leave": () => void;
+  "voice:mute": (p: { muted: boolean }) => void;
+  "voice:signal": (p: { to: string; data: VoiceSignal }) => void;
   "host:resume": (p: { code: string; hostToken: string }, ack: (r: { ok: boolean }) => void) => void;
   "host:settings": (p: Partial<Settings>) => void;
   "host:start": () => void;
@@ -202,4 +246,9 @@ export interface ClientToServer {
 export interface ServerToClient {
   state: (v: HostView | PlayerView) => void;
   kicked: () => void;
+  "voice:signal": (p: { from: string; data: VoiceSignal }) => void;
 }
+
+export type VoiceSignal =
+  | { cid: string; kind: "offer" | "answer"; sdp: string }
+  | { cid: string; kind: "ice"; candidate: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null } };

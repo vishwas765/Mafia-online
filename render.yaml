@@ -15,3 +15,10 @@ services:
       # Optional: the Vercel AI Gateway key turns on the AI narrator
       - key: AI_GATEWAY_API_KEY
         sync: false
+      # Optional: a TURN relay so the voice room works on every network
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false

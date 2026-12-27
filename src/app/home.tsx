@@ -61,7 +61,7 @@ export default function Home() {
             Mafia Online
           </h1>
           <p data-shatter className="mt-5 w-fit max-w-[34ch] text-[clamp(1.1rem,1.6vw,1.4rem)] leading-[1.45]">
-            The party game of lies and late-night votes. One big screen, everyone&rsquo;s phone, nothing to install.
+            The party game of lies and late-night votes. Play on phones with a voice room, or add a big screen. Nothing to install.
           </p>
           <div className="pointer-events-auto mt-8 flex flex-wrap items-center gap-4">
             <Link href="/host" className="btn btn-gold">

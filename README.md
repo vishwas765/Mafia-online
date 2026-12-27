@@ -26,6 +26,25 @@ Vercel is great for the AI SDK but not for this server: Vercel functions can't h
 
 All rooms live in one server process. That's plenty for a class or a school. If you ever need several servers behind a load balancer, add the Socket.IO Redis adapter and move room state into Redis.
 
+## Hosting: on a big screen, or from your own phone
+
+Open **Host a game** and pick one:
+
+- **Host and play.** You sit at the table on this device and get a character like everyone else. The host controls (Deal the cards, Add a bot, house rules, the button for each phase) appear on your screen only. No laptop needed.
+- **Just host.** This device is the big screen with the controls, like a game show. Changed your mind? Press **Take a seat** in the lobby.
+
+The server obeys host commands only from the host's big screen or the host's own seat. If you play from your phone and still want a TV, open `/screen/CODE` on it: the table, timer and story, no controls.
+
+## Voice room
+
+Every phone has a voice room bar at the bottom: **Join**, then **Mute**, **Deafen** and **Leave**, like a FaceTime call. Phones connect straight to each other (WebRTC, audio only, up to 15 people), and the game decides who hears whom:
+
+- Lobby and game over: everyone.
+- Day, dawn, voting: the whole table hears the living. Players who are out only hear each other.
+- Night: silence, except the mafia can whisper to each other (a house rule you can turn off).
+
+The microphone needs HTTPS (your Render address is fine) or `localhost`. On some mobile and school networks a direct connection fails; set `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` from any TURN provider to relay it.
+
 ## Login with Supabase (hosts only)
 
 Hosts sign in with Google. Players never need an account. Until the two values below are filled in, the game runs without login, so you can keep testing.

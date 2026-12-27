@@ -2,28 +2,38 @@
 /**
  * The big screen (projector or laptop). It only ever receives HostView, which never contains
  * a living player's role, a night choice or who is acting. Safe to show to the whole room.
+ * Two kinds: the host's own screen (with controls) and a view-only screen at /screen/CODE.
  */
 import { useEffect, useRef, useState } from "react";
-import QRCode from "qrcode";
-import DepotOrderButton from "@/components/ui/depot-order-button";
 import { EjectScene, WinReveal } from "@/components/game-moments";
 import MicroSlats from "@/components/MicroSlats/MicroSlats";
+import { BotBadge, DealButtons, HostBadge, MafiaPicker, SettingsPanel, TableList, useJoinUrl, useQr } from "@/components/host-controls";
 import { ROLE_INFO } from "@/game/roles";
-import { MAX_PLAYERS, MIN_PLAYERS, type HostView, type Role, type Settings } from "@/game/types";
+import { MAX_PLAYERS, type HostView, type Role } from "@/game/types";
 import { fmt, getSocket, store, useCountdown } from "@/lib/client";
 import { supabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/client";
 
 const HOST_KEY = "mafia-online:host";
+export const seatKey = (code: string) => `mafia-online:${code}`;
 
-export default function HostApp() {
+async function accessToken() {
+  if (!supabaseConfigured) return undefined;
+  const { data } = await createClient().auth.getSession();
+  return data.session?.access_token;
+}
+
+export default function HostApp({ watchCode }: { watchCode?: string }) {
+  const readOnly = !!watchCode;
   const [view, setView] = useState<HostView | null>(null);
   const [speak, setSpeak] = useState(false);
   const [me, setMe] = useState<{ name: string; avatar: string | null } | null>(null);
+  // "choose": no room yet, ask how to host. "open": connecting to a room.
+  const [stage, setStage] = useState<"loading" | "choose" | "open" | "missing">("loading");
 
   // the signed-in host's profile (RLS: a person can only read their own row)
   useEffect(() => {
-    if (!supabaseConfigured) return;
+    if (!supabaseConfigured || readOnly) return;
     const sb = createClient();
     sb.auth.getUser().then(async ({ data }) => {
       if (!data.user) return;
@@ -33,31 +43,29 @@ export default function HostApp() {
         avatar: p?.avatar_url ?? data.user.user_metadata?.avatar_url ?? null,
       });
     });
-  }, []);
+  }, [readOnly]);
 
   useEffect(() => {
     const s = getSocket();
-    const create = async () => {
-      let accessToken: string | undefined;
-      if (supabaseConfigured) {
-        const { data } = await createClient().auth.getSession();
-        accessToken = data.session?.access_token;
-      }
-      s.emit("host:create", { accessToken }, (r) => {
-        if (r.ok) store.set(HOST_KEY, JSON.stringify({ code: r.code, hostToken: r.hostToken }));
-        else window.location.href = "/login?next=/host";
-      });
-    };
     const connect = () => {
+      if (watchCode) {
+        s.emit("watch:join", { code: watchCode }, (r) => setStage(r.ok ? "open" : "missing"));
+        return;
+      }
       const saved = store.get(HOST_KEY);
-      if (!saved) return create();
+      if (!saved) return setStage("choose");
       try {
         const { code, hostToken } = JSON.parse(saved);
         s.emit("host:resume", { code, hostToken }, (r) => {
-          if (!r.ok) create();
+          if (r.ok) setStage("open");
+          else {
+            store.del(HOST_KEY);
+            setStage("choose");
+          }
         });
       } catch {
-        create();
+        store.del(HOST_KEY);
+        setStage("choose");
       }
     };
     const onState = (v: unknown) => {
@@ -70,7 +78,34 @@ export default function HostApp() {
       s.off("state", onState);
       s.off("connect", connect);
     };
-  }, []);
+  }, [watchCode]);
+
+  /** "Just host": this device becomes the big screen. */
+  const hostOnly = async () => {
+    setStage("open");
+    getSocket().emit("host:create", { accessToken: await accessToken() }, (r) => {
+      if (r.ok) store.set(HOST_KEY, JSON.stringify({ code: r.code, hostToken: r.hostToken }));
+      else if (r.error === "signin") window.location.href = "/login?next=/host";
+      else setStage("choose");
+    });
+  };
+  /** "Host and play": take the first seat and go to the player screen, with the host controls. */
+  const hostAndPlay = async (name: string) => {
+    return new Promise<string | null>((resolve) => {
+      void accessToken().then((t) =>
+        getSocket().emit("host:create", { accessToken: t, name }, (r) => {
+          if (!r.ok) {
+            if (r.error === "signin") window.location.href = "/login?next=/host";
+            return resolve(r.error);
+          }
+          if (r.token) store.set(seatKey(r.code), r.token);
+          store.del(HOST_KEY);
+          window.location.href = `/play/${r.code}`;
+          resolve(null);
+        })
+      );
+    });
+  };
 
   // Voice narration: read each new narrator line and each new bot line aloud from the big screen
   const lastSpoken = useRef<string | null>(null);
@@ -102,35 +137,59 @@ export default function HostApp() {
     window.location.reload();
   };
 
+  const night = view?.phase === "night";
+  const background = (
+    // MicroSlats from React Bits: a dark sea of slats behind the big screen. It dims at night.
+    <div className="fixed inset-0 -z-10" aria-hidden="true">
+      <MicroSlats
+        preset={night ? "tide" : "swell"}
+        color={night ? "#2a241e" : "#3a3128"}
+        glintColor={night ? "#8a7448" : "#c9a45c"}
+        backgroundColor="#0e0d0c"
+        slatWidth={8}
+        slatHeight={22}
+        gap={4}
+        roundness={1}
+        speed={night ? 0.35 : 0.5}
+        cursorStrength={0.6}
+        cursorSize={60}
+        trail={1.6}
+        intro
+      />
+    </div>
+  );
+
+  if (stage === "choose") {
+    return (
+      <main className="relative flex min-h-svh flex-col px-[var(--gutter)] pb-8 pt-6">
+        {background}
+        <HostChoice defaultName={me?.name ?? ""} onHostOnly={hostOnly} onHostAndPlay={hostAndPlay} />
+      </main>
+    );
+  }
+  if (stage === "missing") {
+    return (
+      <main className="grid min-h-svh place-items-center px-[var(--gutter)] text-center">
+        {background}
+        <div>
+          <p className="display text-[2.5rem]">No game with that code</p>
+          <p className="mt-3 text-ivory-dim">The room may have closed. Ask the host for the new code.</p>
+        </div>
+      </main>
+    );
+  }
   if (!view) {
     return (
       <main className="grid min-h-svh place-items-center">
+        {background}
         <p className="display text-[2.5rem]">Opening the room</p>
       </main>
     );
   }
 
-  const night = view.phase === "night";
   return (
     <main className="relative flex min-h-svh flex-col px-[var(--gutter)] pb-8 pt-6">
-      {/* MicroSlats from React Bits: a dark sea of slats behind the big screen. It dims at night. */}
-      <div className="fixed inset-0 -z-10" aria-hidden="true">
-        <MicroSlats
-          preset={night ? "tide" : "swell"}
-          color={night ? "#2a241e" : "#3a3128"}
-          glintColor={night ? "#8a7448" : "#c9a45c"}
-          backgroundColor="#0e0d0c"
-          slatWidth={8}
-          slatHeight={22}
-          gap={4}
-          roundness={1}
-          speed={night ? 0.35 : 0.5}
-          cursorStrength={0.6}
-          cursorSize={60}
-          trail={1.6}
-          intro
-        />
-      </div>
+      {background}
       <header className="flex flex-wrap items-center justify-between gap-4">
         <span className="display text-[1.6rem]">Mafia Online</span>
         <div className="flex flex-wrap items-center gap-3 text-[1rem]">
@@ -157,7 +216,7 @@ export default function HostApp() {
           <button className="btn btn-ghost min-h-[44px] px-4 text-[1rem]" aria-pressed={speak} onClick={() => setSpeak((v) => !v)}>
             {speak ? "Narration: on" : "Read aloud"}
           </button>
-          {(view.phase === "lobby" || view.phase === "over") && (
+          {!readOnly && (view.phase === "lobby" || view.phase === "over") && (
             <button className="btn btn-ghost min-h-[44px] px-4 text-[1rem]" onClick={newRoom}>
               New room
             </button>
@@ -165,7 +224,7 @@ export default function HostApp() {
         </div>
       </header>
       <div className="flex flex-1 flex-col">
-        {view.phase === "lobby" ? <Lobby view={view} /> : <Stage view={view} />}
+        {view.phase === "lobby" ? <Lobby view={view} readOnly={readOnly} defaultName={me?.name ?? ""} /> : <Stage view={view} readOnly={readOnly} />}
       </div>
     </main>
   );
@@ -173,32 +232,91 @@ export default function HostApp() {
 
 /* ------------------------------------------------------------------ */
 
-function Lobby({ view }: { view: HostView }) {
-  const [qr, setQr] = useState<string>("");
-  // Online: when the host screen is opened at a real web address, players join at that address.
-  // On a laptop (localhost) the server's Wi-Fi address is used instead, so phones on the same network can join.
-  const [joinUrl, setJoinUrl] = useState(view.joinUrl);
+/** Before a room exists: keep this device as the big screen, or sit at the table and play too. */
+function HostChoice({
+  defaultName,
+  onHostOnly,
+  onHostAndPlay,
+}: {
+  defaultName: string;
+  onHostOnly: () => void;
+  onHostAndPlay: (name: string) => Promise<string | null>;
+}) {
+  const [name, setName] = useState(defaultName);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    const local = /^(localhost|127\.|\[::1\]|0\.0\.0\.0)/.test(window.location.hostname);
-    setJoinUrl(local ? view.joinUrl : `${window.location.origin}/play/${view.code}`);
-  }, [view.joinUrl, view.code]);
-  const [dealing, setDealing] = useState(false);
-  const [dealKey, setDealKey] = useState(0);
-  const [botKey, setBotKey] = useState(0);
-  const [addingBot, setAddingBot] = useState(false);
-  useEffect(() => {
-    const css = getComputedStyle(document.documentElement);
-    QRCode.toDataURL(joinUrl, {
-      margin: 1,
-      width: 560,
-      errorCorrectionLevel: "M",
-      color: { dark: css.getPropertyValue("--noir").trim(), light: css.getPropertyValue("--ivory").trim() },
-    }).then(setQr);
-  }, [joinUrl]);
+    if (defaultName) setName((n) => n || defaultName.slice(0, 16));
+  }, [defaultName]);
+  const play = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const err = await onHostAndPlay(name);
+    if (err) {
+      setError(err);
+      setBusy(false);
+    }
+  };
+  const card = "flex flex-col rounded-[28px] bg-noir-2/90 p-7";
+  return (
+    <div className="mx-auto flex w-full max-w-[64rem] flex-1 flex-col justify-center py-10">
+      <h1 className="display text-[clamp(2.6rem,6vw,4.6rem)]">How do you want to host?</h1>
+      <p className="mt-4 max-w-[40ch] text-[1.15rem] text-ivory-dim">
+        Either way, only you get the host controls. You can switch to playing later from the lobby.
+      </p>
+      <div className="mt-10 grid gap-5 md:grid-cols-2">
+        <form className={card} onSubmit={play}>
+          <h2 className="display text-[2rem]">Host and play</h2>
+          <p className="mt-2 text-ivory-dim">
+            Take a seat at the table on this device and get a secret character like everyone else. The host controls sit on your screen.
+            No big screen needed.
+          </p>
+          <label htmlFor="host-name" className="mt-6 block font-semibold">
+            Your name
+          </label>
+          <input
+            id="host-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={16}
+            autoComplete="nickname"
+            autoCapitalize="words"
+            aria-invalid={!!error}
+            aria-describedby={error ? "host-name-error" : undefined}
+            className="mt-2 h-14 w-full rounded-2xl bg-noir px-5 text-[1.15rem] text-ivory outline-none placeholder:text-ivory-dim focus-visible:ring-2 focus-visible:ring-gold"
+            placeholder="e.g. Ananya"
+          />
+          {error && (
+            <p id="host-name-error" role="alert" className="mt-2 text-danger">
+              {error}
+            </p>
+          )}
+          <button className="btn btn-gold mt-6 w-full" disabled={!name.trim() || busy}>
+            {busy ? "Opening the room" : "Open the room and sit down"}
+          </button>
+        </form>
+        <div className={card}>
+          <h2 className="display text-[2rem]">Just host</h2>
+          <p className="mt-2 text-ivory-dim">
+            Keep this laptop as the big screen: it shows the join code, the timer and the story, and holds the controls. Everyone else plays on
+            their phones.
+          </p>
+          <button className="btn btn-ivory mt-auto w-full" onClick={onHostOnly}>
+            Use this as the big screen
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
+function Lobby({ view, readOnly, defaultName }: { view: HostView; readOnly: boolean; defaultName: string }) {
+  const joinUrl = useJoinUrl(view.joinUrl, view.code);
+  const qr = useQr(joinUrl);
   const n = view.players.length;
   const counts = view.plannedRoles;
-  const s = getSocket();
+  const hostSeated = view.players.some((p) => p.host);
 
   return (
     <div className="mt-8 grid flex-1 gap-10 lg:grid-cols-12 lg:gap-14">
@@ -228,198 +346,97 @@ function Lobby({ view }: { view: HostView }) {
         {n === 0 ? (
           <p className="mt-6 text-[1.2rem] text-ivory-dim">Nobody yet. Names appear here as phones join.</p>
         ) : (
-          <ul className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-            {view.players.map((p) => (
-              <li key={p.id} className="group flex min-h-[64px] items-center justify-between gap-2 rounded-2xl bg-noir-2 px-5">
-                <span className="truncate text-[1.25rem] font-semibold">
-                  {p.name}
-                  {p.bot && <BotBadge />}
-                  {!p.connected && <span className="block text-[0.85rem] font-normal text-ivory-dim">reconnecting</span>}
-                </span>
-                <button
-                  className="grid size-10 shrink-0 place-items-center rounded-full text-ivory-dim hover:bg-noir-3 hover:text-ivory"
-                  aria-label={`Remove ${p.name}`}
-                  onClick={() => s.emit("host:kick", { playerId: p.id })}
-                >
-                  <span aria-hidden="true">×</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <TableList players={view.players} controls={!readOnly} />
         )}
 
-        <MafiaPicker value={view.settings.mafiaCount} players={n} />
-
-        <p className="mt-5 text-[1.05rem] text-ivory-dim" role="status">
-          {view.startBlocker ??
-            `With ${n} players: ${counts.mafia} mafia, 1 doctor${counts.detective ? ", 1 detective" : ""}, ${counts.villager} villager${counts.villager === 1 ? "" : "s"}.`}
-        </p>
-
-        <div className="mt-8">
-          <DepotOrderButton
-            key={dealKey}
-            label={n < MIN_PLAYERS ? `Need ${MIN_PLAYERS - n} more to deal` : view.canStart ? "Deal the cards" : "Can't deal yet"}
-            doneLabel="Cards dealt"
-            disabled={!view.canStart || dealing}
-            onOrder={() => setDealing(true)}
-            onDone={() => {
-              s.emit("host:start");
-              // if the game could not start (someone left mid-deal), put the button back
-              setTimeout(() => {
-                setDealing(false);
-                setDealKey((k) => k + 1);
-              }, 1500);
-            }}
-          />
-        </div>
-
-        <div className="mt-4">
-          <DepotOrderButton
-            key={`bot-${botKey}`}
-            label={n >= MAX_PLAYERS ? "The table is full" : "Add a bot"}
-            doneLabel="A bot took a seat"
-            doneMessage="A bot player joined the table."
-            disabled={n >= MAX_PLAYERS || addingBot || dealing}
-            onOrder={() => setAddingBot(true)}
-            onDone={() => {
-              s.emit("host:addBot");
-              setTimeout(() => {
-                setAddingBot(false);
-                setBotKey((k) => k + 1);
-              }, 900);
-            }}
-          />
-          <p className="mt-3 text-[0.95rem] text-ivory-dim">
-            Bots fill empty seats or let you practise alone. They get a secret character, act at night, talk in the day and vote.
+        {readOnly ? (
+          <p className="mt-8 text-[1.15rem] text-ivory-dim">
+            {view.startBlocker ?? "Ready. The host deals the cards from their phone."}
           </p>
-        </div>
-
-        <SettingsPanel settings={view.settings} />
+        ) : (
+          <>
+            {!hostSeated && <TakeASeat defaultName={defaultName} />}
+            <MafiaPicker value={view.settings.mafiaCount} players={n} />
+            <p className="mt-5 text-[1.05rem] text-ivory-dim" role="status">
+              {view.startBlocker ??
+                `With ${n} players: ${counts.mafia} mafia, 1 doctor${counts.detective ? ", 1 detective" : ""}, ${counts.villager} villager${counts.villager === 1 ? "" : "s"}.`}
+            </p>
+            <DealButtons players={n} canStart={view.canStart} />
+            <SettingsPanel settings={view.settings} />
+          </>
+        )}
       </section>
     </div>
   );
 }
 
-/** How many mafia: automatic, 1, 2 or 3. A segmented control of real radio buttons. */
-function MafiaPicker({ value, players }: { value: Settings["mafiaCount"]; players: number }) {
-  const options: { v: Settings["mafiaCount"]; label: string }[] = [
-    { v: "auto", label: "Auto" },
-    { v: 1, label: "1" },
-    { v: 2, label: "2" },
-    { v: 3, label: "3" },
-  ];
-  const autoCount = players >= 9 ? 3 : players >= 6 ? 2 : 1;
-  return (
-    <fieldset className="mt-7">
-      <legend className="text-[1.15rem] font-semibold">How many mafia?</legend>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {options.map((o) => {
-          const checked = value === o.v;
-          return (
-            <label
-              key={String(o.v)}
-              className={`flex min-h-[52px] min-w-[64px] cursor-pointer items-center justify-center rounded-full px-5 text-[1.1rem] font-semibold transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-gold ${
-                checked ? "bg-ivory text-noir" : "bg-noir-2 text-ivory hover:bg-noir-3"
-              }`}
-            >
-              <input
-                type="radio"
-                name="mafia-count"
-                className="sr-only"
-                checked={checked}
-                onChange={() => getSocket().emit("host:settings", { mafiaCount: o.v })}
-              />
-              {o.v === "auto" ? `Auto (${autoCount})` : o.label}
-            </label>
-          );
-        })}
+/** The big-screen host decides to play after all: this device becomes their seat. */
+function TakeASeat({ defaultName }: { defaultName: string }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (defaultName) setName((n) => n || defaultName.slice(0, 16));
+  }, [defaultName]);
+  if (!open) {
+    return (
+      <div className="mt-6 flex flex-wrap items-center gap-4 rounded-[22px] bg-noir-2/80 px-5 py-4">
+        <p className="flex-1 text-[1.05rem]">Want to play too? Take a seat on this device and keep the host controls.</p>
+        <button className="btn btn-ivory min-h-[48px] px-6 text-[1rem]" onClick={() => setOpen(true)}>
+          Take a seat
+        </button>
       </div>
-    </fieldset>
-  );
-}
-
-function Row({ label, children, id }: { label: string; children: React.ReactNode; id: string }) {
+    );
+  }
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 py-2">
-      <label htmlFor={id} className="text-[1rem]">
-        {label}
-      </label>
-      {children}
-    </div>
-  );
-}
-
-function SettingsPanel({ settings }: { settings: Settings }) {
-  const s = getSocket();
-  const set = (p: Partial<Settings>) => s.emit("host:settings", p);
-  const select = "h-11 rounded-xl bg-noir-2 px-3 text-[1rem] text-ivory";
-  return (
-    <details className="mt-8 rounded-[22px] bg-noir-2/60 px-5 py-3">
-      <summary className="cursor-pointer py-2 text-[1.05rem] font-semibold">House rules</summary>
-      <div className="mt-2 grid gap-x-10 md:grid-cols-2">
-        <Row label="Theme" id="theme">
-          <select id="theme" className={select} value={settings.theme} onChange={(e) => set({ theme: e.target.value as Settings["theme"] })}>
-            <option value="village">A village</option>
-            <option value="school">A school</option>
-            <option value="space">A space station</option>
-          </select>
-        </Row>
-        <Row label="Night length" id="night">
-          <select id="night" className={select} value={settings.nightSeconds} onChange={(e) => set({ nightSeconds: +e.target.value })}>
-            {[30, 45, 60, 90].map((v) => (
-              <option key={v} value={v}>{v} seconds</option>
-            ))}
-          </select>
-        </Row>
-        <Row label="Discussion" id="day">
-          <select id="day" className={select} value={settings.daySeconds} onChange={(e) => set({ daySeconds: +e.target.value })}>
-            {[60, 120, 180, 300, 420].map((v) => (
-              <option key={v} value={v}>{v / 60} min</option>
-            ))}
-          </select>
-        </Row>
-        <Row label="Voting time" id="vote">
-          <select id="vote" className={select} value={settings.voteSeconds} onChange={(e) => set({ voteSeconds: +e.target.value })}>
-            {[30, 45, 60].map((v) => (
-              <option key={v} value={v}>{v} seconds</option>
-            ))}
-          </select>
-        </Row>
-        <Row label="Doctor saves self" id="self">
-          <select id="self" className={select} value={settings.doctorSelfSave} onChange={(e) => set({ doctorSelfSave: e.target.value as Settings["doctorSelfSave"] })}>
-            <option value="once">Once per game</option>
-            <option value="never">Never</option>
-          </select>
-        </Row>
-        <Row label="Vote tie" id="tie">
-          <select id="tie" className={select} value={settings.voteTie} onChange={(e) => set({ voteTie: e.target.value as Settings["voteTie"] })}>
-            <option value="revote">One revote</option>
-            <option value="none">Nobody leaves</option>
-          </select>
-        </Row>
-        <Row label="Dead players see roles" id="dead">
-          <select id="dead" className={select} value={settings.deadSeeRoles ? "yes" : "no"} onChange={(e) => set({ deadSeeRoles: e.target.value === "yes" })}>
-            <option value="yes">Yes</option>
-            <option value="no">No</option>
-          </select>
-        </Row>
-        <Row label="Bot players" id="botskill">
-          <select id="botskill" className={select} value={settings.botSkill} onChange={(e) => set({ botSkill: e.target.value as Settings["botSkill"] })}>
-            <option value="sharp">Sharp</option>
-            <option value="easy">Easy</option>
-          </select>
-        </Row>
-        <Row label="Show role when out" id="reveal">
-          <select id="reveal" className={select} value={settings.revealOnElimination ? "yes" : "no"} onChange={(e) => set({ revealOnElimination: e.target.value === "yes" })}>
-            <option value="yes">Yes</option>
-            <option value="no">No</option>
-          </select>
-        </Row>
+    <form
+      className="mt-6 flex flex-wrap items-end gap-3 rounded-[22px] bg-noir-2/80 px-5 py-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setBusy(true);
+        getSocket().emit("host:sit", { name }, (r) => {
+          if (!r.ok) {
+            setBusy(false);
+            return setError(r.error);
+          }
+          const saved = store.get(HOST_KEY);
+          const code = saved ? JSON.parse(saved).code : null;
+          store.del(HOST_KEY);
+          if (code) {
+            store.set(seatKey(code), r.token);
+            window.location.href = `/play/${code}`;
+          }
+        });
+      }}
+    >
+      <div className="min-w-[12rem] flex-1">
+        <label htmlFor="sit-name" className="block font-semibold">
+          Your name at the table
+        </label>
+        <input
+          id="sit-name"
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={16}
+          aria-invalid={!!error}
+          aria-describedby={error ? "sit-error" : undefined}
+          className="mt-2 h-12 w-full rounded-2xl bg-noir px-4 text-[1.05rem] text-ivory outline-none focus-visible:ring-2 focus-visible:ring-gold"
+        />
+        {error && (
+          <p id="sit-error" role="alert" className="mt-2 text-danger">
+            {error}
+          </p>
+        )}
       </div>
-      <p className="mt-3 pb-2 text-[0.95rem] text-ivory-dim">
-        Several mafia: the most-picked target is eliminated, and a tie means no kill tonight.
-      </p>
-    </details>
+      <button className="btn btn-gold min-h-[48px] px-6 text-[1rem]" disabled={!name.trim() || busy}>
+        Sit down
+      </button>
+      <button type="button" className="btn btn-ghost min-h-[48px] px-5 text-[1rem]" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
+    </form>
   );
 }
 
@@ -442,7 +459,7 @@ function BigTimer({ view }: { view: HostView }) {
   );
 }
 
-function Stage({ view }: { view: HostView }) {
+function Stage({ view, readOnly }: { view: HostView; readOnly: boolean }) {
   const s = getSocket();
   // the two big moments play once each, then give way to the normal screen
   const [ejectSeen, setEjectSeen] = useState<number | null>(null);
@@ -537,7 +554,7 @@ function Stage({ view }: { view: HostView }) {
             </p>
           )}
         </div>
-        {action && (
+        {action && !readOnly && (
           <div className="mt-8">
             <button className="btn btn-gold" onClick={action.onClick}>
               {action.label}
@@ -571,6 +588,7 @@ function Stage({ view }: { view: HostView }) {
                   className={`rounded-2xl px-5 py-4 text-[1.25rem] font-semibold ${p.alive ? "bg-noir-2" : "bg-transparent text-ivory-dim line-through"}`}
                 >
                   {p.name}
+                  {p.host && <HostBadge />}
                   {p.bot && <BotBadge />}
                   {!p.alive && p.role && (
                     <span className={`block text-[0.95rem] font-normal no-underline ${ROLE_TEXT[p.role]}`}>{ROLE_INFO[p.role].name}</span>
@@ -583,14 +601,6 @@ function Stage({ view }: { view: HostView }) {
         )}
       </aside>
     </div>
-  );
-}
-
-export function BotBadge() {
-  return (
-    <span className="ml-2 inline-block rounded-full bg-gold/15 px-2 py-0.5 align-middle text-[0.75rem] font-semibold text-gold">
-      bot
-    </span>
   );
 }
 

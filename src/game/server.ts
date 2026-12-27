@@ -13,7 +13,8 @@ type S = Socket<ClientToServer, ServerToClient>;
 
 interface Seat {
   room: Room;
-  hostSockets: Set<string>;
+  hostSockets: Set<string>; // the host's big screen (controls)
+  watchSockets: Set<string>; // view-only big screens (no controls)
   playerSockets: Map<string, Set<string>>; // playerId -> socket ids (a phone can reconnect)
 }
 
@@ -40,6 +41,16 @@ async function hostAllowed(accessToken: string | undefined) {
   }
 }
 
+/** STUN always; TURN when set in the environment (needed for some mobile networks). */
+function iceServers() {
+  const list: { urls: string | string[]; username?: string; credential?: string }[] = [
+    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+  ];
+  const turn = (process.env.TURN_URLS ?? "").split(",").map((u) => u.trim()).filter(Boolean);
+  if (turn.length) list.push({ urls: turn, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
+  return list;
+}
+
 function newCode() {
   for (;;) {
     let c = "";
@@ -51,12 +62,14 @@ function newCode() {
 }
 
 export function attachGame(io: IO, joinBase: () => string) {
+  const joinUrl = (room: Room) => `${joinBase()}/play/${room.code}`;
   const push = (seat: Seat) => {
     const { room } = seat;
-    const hv = room.hostView(`${joinBase()}/play/${room.code}`);
+    const hv = room.hostView(joinUrl(room));
     for (const sid of seat.hostSockets) io.to(sid).emit("state", hv);
+    for (const sid of seat.watchSockets) io.to(sid).emit("state", hv);
     for (const [pid, sids] of seat.playerSockets) {
-      const v = room.playerView(pid);
+      const v = room.playerView(pid, joinUrl(room));
       if (v) for (const sid of sids) io.to(sid).emit("state", v);
     }
   };
@@ -74,11 +87,28 @@ export function attachGame(io: IO, joinBase: () => string) {
 
   io.on("connection", (socket: S) => {
     let seat: Seat | null = null;
-    let role: { host: true } | { playerId: string } | null = null;
+    /** this socket is the host's big screen */
+    let hostScreen = false;
+    /** the seat this socket plays as */
+    let playerId: string | null = null;
+
+    /** Host controls: the host's big screen, or the host's own seat. Nobody else. */
+    const isHost = () => !!seat && (hostScreen || (!!playerId && playerId === seat.room.hostPlayerId));
+
+    const leaveSeat = () => {
+      if (!seat || !playerId) return;
+      const set = seat.playerSockets.get(playerId);
+      set?.delete(socket.id);
+      if (!set || set.size === 0) {
+        seat.room.setConnected(playerId, false);
+        seat.room.voiceLeave(playerId);
+      }
+    };
 
     const bindPlayer = (s: Seat, pid: string) => {
+      if (seat && playerId && (seat !== s || playerId !== pid)) leaveSeat();
       seat = s;
-      role = { playerId: pid };
+      playerId = pid;
       const set = s.playerSockets.get(pid) ?? new Set();
       set.add(socket.id);
       s.playerSockets.set(pid, set);
@@ -98,7 +128,7 @@ export function attachGame(io: IO, joinBase: () => string) {
         }
       }
       const code = newCode();
-      const s: Seat = { room: null as unknown as Room, hostSockets: new Set([socket.id]), playerSockets: new Map() };
+      const s: Seat = { room: null as unknown as Room, hostSockets: new Set(), watchSockets: new Set(), playerSockets: new Map() };
       s.room = new Room(
         code,
         () => push(s),
@@ -113,8 +143,23 @@ export function attachGame(io: IO, joinBase: () => string) {
         }
       );
       rooms.set(code, s);
+
+      // "Host and play": the host takes the first seat and plays from this device
+      if (typeof p?.name === "string") {
+        const r = s.room.join(p.name, true);
+        if (!r.ok) {
+          rooms.delete(code);
+          s.room.destroy();
+          return ack({ ok: false, error: r.error });
+        }
+        ack({ ok: true, code, hostToken: s.room.hostToken, token: r.player.token });
+        return bindPlayer(s, r.player.id);
+      }
+
+      // "Just host": this device is the big screen
       seat = s;
-      role = { host: true };
+      hostScreen = true;
+      s.hostSockets.add(socket.id);
       ack({ ok: true, code, hostToken: s.room.hostToken });
       push(s);
     });
@@ -123,31 +168,53 @@ export function attachGame(io: IO, joinBase: () => string) {
       const s = rooms.get(String(code).toUpperCase());
       if (!s || s.room.hostToken !== hostToken) return ack({ ok: false });
       seat = s;
-      role = { host: true };
+      hostScreen = true;
       s.hostSockets.add(socket.id);
       ack({ ok: true });
       push(s);
     });
 
+    // The big-screen host changes their mind and takes a seat on this same device.
+    socket.on("host:sit", ({ name }, ack) => {
+      if (typeof ack !== "function") return;
+      if (!seat || !hostScreen) return ack({ ok: false, error: "Only the host can do that." });
+      if (seat.room.hostPlayerId) return ack({ ok: false, error: "The host already has a seat." });
+      const r = seat.room.join(String(name ?? ""), true);
+      if (!r.ok) return ack(r);
+      seat.hostSockets.delete(socket.id);
+      hostScreen = false;
+      ack({ ok: true, token: r.player.token });
+      bindPlayer(seat, r.player.id);
+    });
+
+    socket.on("watch:join", ({ code }, ack) => {
+      const s = rooms.get(String(code ?? "").toUpperCase());
+      if (!s) return typeof ack === "function" && ack({ ok: false });
+      seat = s;
+      s.watchSockets.add(socket.id);
+      if (typeof ack === "function") ack({ ok: true });
+      push(s);
+    });
+
     const asHost = (fn: (s: Seat) => void) => () => {
-      if (seat && role && "host" in role) fn(seat);
+      if (isHost()) fn(seat!);
     };
-    socket.on("host:settings", (p) => seat && role && "host" in role && seat.room.updateSettings(p ?? {}));
+    socket.on("host:settings", (p) => isHost() && seat!.room.updateSettings(p ?? {}));
     socket.on("host:start", asHost((s) => s.room.start()));
     socket.on("host:advance", asHost((s) => s.room.advance()));
     socket.on("host:again", asHost((s) => s.room.playAgain()));
     socket.on("host:addBot", asHost((s) => s.room.addBot()));
-    socket.on("host:kick", ({ playerId }) => {
-      if (!seat || !role || !("host" in role)) return;
-      const p = seat.room.kick(playerId);
+    socket.on("host:kick", ({ playerId: target }) => {
+      if (!isHost()) return;
+      const p = seat!.room.kick(String(target));
       if (!p) return;
-      for (const sid of seat.playerSockets.get(p.id) ?? []) io.to(sid).emit("kicked");
-      seat.playerSockets.delete(p.id);
+      for (const sid of seat!.playerSockets.get(p.id) ?? []) io.to(sid).emit("kicked");
+      seat!.playerSockets.delete(p.id);
     });
 
     socket.on("player:join", ({ code, name, token }, ack) => {
       const s = rooms.get(String(code ?? "").toUpperCase());
-      if (!s) return ack({ ok: false, error: "No game with that code. Check the code on the big screen." });
+      if (!s) return ack({ ok: false, error: "No game with that code. Check the code with your host." });
       // a stored token means this phone already has a seat: give it back
       const existing = token ? s.room.byToken(token) : undefined;
       if (existing) {
@@ -169,23 +236,39 @@ export function attachGame(io: IO, joinBase: () => string) {
     });
 
     const asPlayer = <T,>(fn: (s: Seat, pid: string, payload: T) => void) => (payload: T) => {
-      if (seat && role && "playerId" in role) fn(seat, role.playerId, payload);
+      if (seat && playerId) fn(seat, playerId, payload);
     };
     socket.on("player:ready", () => {
-      if (seat && role && "playerId" in role) seat.room.ready(role.playerId);
+      if (seat && playerId) seat.room.ready(playerId);
     });
     socket.on("player:night", asPlayer<{ targetId: string }>((s, pid, p) => s.room.nightPick(pid, String(p?.targetId))));
     socket.on("player:vote", asPlayer<{ targetId: string }>((s, pid, p) => s.room.vote(pid, String(p?.targetId))));
 
+    /* ---------- voice room: the server only passes connection messages between two seats ---------- */
+    socket.on("voice:join", (_p, ack) => {
+      if (typeof ack !== "function") return;
+      if (!seat || !playerId) return ack({ ok: false });
+      const epoch = seat.room.voiceJoin(playerId);
+      if (epoch === null) return ack({ ok: false });
+      ack({ ok: true, epoch, iceServers: iceServers() });
+    });
+    socket.on("voice:leave", () => seat && playerId && seat.room.voiceLeave(playerId));
+    socket.on("voice:mute", (p) => seat && playerId && seat.room.voiceMute(playerId, !!p?.muted));
+    socket.on("voice:signal", (p) => {
+      if (!seat || !playerId || !p || typeof p.to !== "string" || !p.data) return;
+      const { room } = seat;
+      // both sides must be in this room's voice room; the data is relayed untouched
+      if (!room.voice.has(playerId) || !room.voice.has(p.to)) return;
+      const json = JSON.stringify(p.data);
+      if (json.length > 20000) return;
+      for (const sid of seat.playerSockets.get(p.to) ?? []) io.to(sid).emit("voice:signal", { from: playerId, data: p.data });
+    });
+
     socket.on("disconnect", () => {
-      if (!seat || !role) return;
-      if ("host" in role) {
-        seat.hostSockets.delete(socket.id);
-        return;
-      }
-      const set = seat.playerSockets.get(role.playerId);
-      set?.delete(socket.id);
-      if (!set || set.size === 0) seat.room.setConnected(role.playerId, false);
+      if (!seat) return;
+      seat.hostSockets.delete(socket.id);
+      seat.watchSockets.delete(socket.id);
+      leaveSeat();
     });
   });
 }

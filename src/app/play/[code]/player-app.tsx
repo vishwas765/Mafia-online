@@ -2,11 +2,15 @@
 import { useCallback, useEffect, useState } from "react";
 import HoldReveal from "@/components/hold-reveal";
 import { EjectScene, WinReveal } from "@/components/game-moments";
+import MicroSlats from "@/components/MicroSlats/MicroSlats";
+import VoiceJoin, { VoiceIsland, useLeaveVoiceOnExit, useVoice } from "@/components/voice-bar";
+import { DealButtons, HostBadge, MafiaPicker, SettingsPanel, TableList, useJoinUrl, useQr } from "@/components/host-controls";
 import { ROLE_INFO } from "@/game/roles";
 import type { PlayerView, Role } from "@/game/types";
 import { drawBack, drawFace, drawNoteFace } from "@/lib/card-art";
 import { createParticleCharacter } from "@/lib/particle-character";
 import { fmt, getSocket, store, useCountdown } from "@/lib/client";
+import { MAX_PLAYERS } from "@/game/types";
 
 const ROLE_TEXT: Record<Role, string> = {
   mafia: "text-[#e0898a]",
@@ -78,11 +82,32 @@ export default function PlayerApp({ code }: { code: string }) {
     });
   };
 
+  useLeaveVoiceOnExit();
+  const night = view?.phase === "night";
   return (
-    <main className="mx-auto flex min-h-svh max-w-[520px] flex-col px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
-      <header className="flex items-center justify-between gap-4 py-2 text-[0.95rem] text-ivory-dim">
-        <span className="display text-[1.2rem] text-ivory">Mafia Online</span>
-        <span className="tabular">Room {code}</span>
+    <main className="mx-auto flex min-h-svh max-w-[560px] flex-col px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
+      {/* MicroSlats from React Bits, the same sea of slats as the host screen. It dims at night. */}
+      <div className="fixed inset-0 -z-10" aria-hidden="true">
+        <MicroSlats
+          preset={night ? "tide" : "swell"}
+          color={night ? "#221d18" : "#2e2720"}
+          glintColor={night ? "#6f5d3a" : "#a8894e"}
+          backgroundColor="#0e0d0c"
+          slatWidth={7}
+          slatHeight={20}
+          gap={4}
+          roundness={1}
+          speed={night ? 0.3 : 0.45}
+          cursorStrength={0.5}
+          cursorSize={50}
+          trail={1.4}
+          intro
+        />
+      </div>
+      {/* the top bar: the Live Activity takes the title's place while you're in the voice room */}
+      <header className="sticky top-0 z-30 -mx-5 flex min-h-[56px] items-center justify-between gap-3 md:grid md:min-h-[68px] md:grid-cols-[1fr_auto_1fr] bg-noir/90 px-5 py-1.5 text-[0.95rem] text-ivory-dim backdrop-blur-md">
+        <TopTitle view={view} />
+        <span className="tabular shrink-0 md:col-start-3 md:justify-self-end">Room {code}</span>
       </header>
       {!online && (
         <p role="status" className="mt-2 rounded-2xl bg-noir-2 px-4 py-3 text-[0.95rem]">
@@ -120,7 +145,7 @@ export default function PlayerApp({ code }: { code: string }) {
               </p>
             ) : (
               <p id="name-hint" className="mt-2 text-[0.95rem] text-ivory-dim">
-                The name everyone sees on the big screen. Up to 16 letters.
+                The name everyone sees at the table. Up to 16 letters.
               </p>
             )}
           </div>
@@ -131,9 +156,27 @@ export default function PlayerApp({ code }: { code: string }) {
       ) : !view ? (
         <Center title="Finding your seat" />
       ) : (
-        <Game view={view} />
+        <>
+          <Game view={view} />
+          <VoiceJoin view={view} />
+        </>
       )}
     </main>
+  );
+}
+
+/**
+ * The top bar. Phones: the Live Activity takes the title's place while you're in voice (there is no
+ * room for all three). iPad and laptop: title left, speaker pill and mic centred, room code right.
+ */
+function TopTitle({ view }: { view: PlayerView | null }) {
+  const snap = useVoice(view);
+  const live = !!view && snap.status === "on";
+  return (
+    <>
+      <span className={`display shrink-0 text-[1.2rem] text-ivory md:col-start-1 ${live ? "hidden md:inline" : ""}`}>Mafia Online</span>
+      {live && <VoiceIsland view={view} />}
+    </>
   );
 }
 
@@ -174,15 +217,134 @@ function Game({ view }: { view: PlayerView }) {
     return <WinReveal winner={view.winner} winners={winners} onDone={() => setWinSeen(true)} />;
   }
 
-  if (phase === "lobby") return <Lobby view={view} />;
-  if (phase === "reveal") return <Reveal view={view} />;
-  if (phase === "over") return <Over view={view} />;
-  if (!me.alive) return <Spectator view={view} />;
-  if (phase === "night") return <Night view={view} />;
-  if (phase === "dawn") return <Dawn view={view} />;
-  if (phase === "day") return <Day view={view} />;
-  if (phase === "vote") return <Vote view={view} />;
-  return <Result view={view} />;
+  if (phase === "lobby") return view.host ? <HostLobby view={view} /> : <Lobby view={view} />;
+  let screen: React.ReactNode;
+  if (phase === "reveal") screen = <Reveal view={view} />;
+  else if (phase === "over") screen = <Over view={view} />;
+  else if (!me.alive) screen = <Spectator view={view} />;
+  else if (phase === "night") screen = <Night view={view} />;
+  else if (phase === "dawn") screen = <Dawn view={view} />;
+  else if (phase === "day") screen = <Day view={view} />;
+  else if (phase === "vote") screen = <Vote view={view} />;
+  else screen = <Result view={view} />;
+  return (
+    <>
+      {view.host && <HostStrip view={view} />}
+      {screen}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+/**
+ * The host's lobby on their own phone: the same controls as the big screen (QR, table,
+ * mafia picker, Deal the cards, Add a bot, house rules), stacked for a narrow screen.
+ */
+function HostLobby({ view }: { view: PlayerView }) {
+  const h = view.host!;
+  const joinUrl = useJoinUrl(h.joinUrl, view.code);
+  const qr = useQr(joinUrl, 420);
+  const [copied, setCopied] = useState(false);
+  const n = view.players.length;
+  const counts = h.plannedRoles;
+  const share = async () => {
+    const data = { title: "Mafia Online", text: `Join my Mafia game. Room ${view.code}`, url: joinUrl };
+    try {
+      if (navigator.share) return await navigator.share(data);
+    } catch {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(joinUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  };
+  return (
+    <section className="flex flex-1 flex-col pt-3">
+      <p className="text-[1rem] font-semibold text-gold">
+        You&rsquo;re the host, {view.me.name}
+        <HostBadge />
+      </p>
+      <h1 className="display mt-2 text-[clamp(2.4rem,11vw,3.4rem)]">Invite the table</h1>
+      <div className="mt-5 flex items-center gap-5">
+        <div className="shrink-0 rounded-[22px] bg-ivory p-2.5">
+          {qr ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={qr} alt={`QR code to join room ${view.code}`} className="block size-[132px]" />
+          ) : (
+            <div className="size-[132px]" />
+          )}
+        </div>
+        <div className="min-w-0">
+          <p className="text-[0.95rem] text-ivory-dim">Room code</p>
+          <p className="display tabular text-[3rem] leading-none tracking-[0.08em] text-gold">{view.code}</p>
+          <button className="btn btn-ivory mt-3 min-h-[44px] px-5 text-[0.95rem]" onClick={share}>
+            {copied ? "Link copied" : "Share the link"}
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-8 flex items-baseline justify-between gap-4">
+        <h2 className="display text-[2rem]">At the table</h2>
+        <span className="tabular text-[1.2rem] font-semibold">
+          {n}
+          <span className="text-ivory-dim"> / {MAX_PLAYERS}</span>
+        </span>
+      </div>
+      <TableList players={view.players} meId={view.me.id} controls compact />
+
+      <MafiaPicker value={h.settings.mafiaCount} players={n} />
+      <p className="mt-5 text-[1rem] text-ivory-dim" role="status">
+        {h.startBlocker ??
+          `With ${n} players: ${counts.mafia} mafia, 1 doctor${counts.detective ? ", 1 detective" : ""}, ${counts.villager} villager${counts.villager === 1 ? "" : "s"}.`}
+      </p>
+      <DealButtons players={n} canStart={h.canStart} />
+      <SettingsPanel settings={h.settings} />
+      <p className="mt-6 text-[0.95rem] text-ivory-dim">
+        Playing in one room with a TV?{" "}
+        <a className="font-semibold text-ivory underline underline-offset-4" href={`/screen/${view.code}`} target="_blank" rel="noopener">
+          Open a big screen
+        </a>{" "}
+        on it. It shows the code, the timer and the story, without any controls.
+      </p>
+    </section>
+  );
+}
+
+/** During the game: the host's one button for the phase, on top of their own screen. */
+function HostStrip({ view }: { view: PlayerView }) {
+  const s = getSocket();
+  const h = view.host!;
+  const advance = () => s.emit("host:advance");
+  const winner = view.winner;
+  const actions: Partial<Record<PlayerView["phase"], { label: string; onClick: () => void }>> = {
+    reveal: { label: "Start the night", onClick: advance },
+    dawn: { label: winner ? "See who won" : "Start the discussion", onClick: advance },
+    day: { label: "Go to the vote", onClick: advance },
+    vote: { label: "Close the vote", onClick: advance },
+    result: { label: winner ? "See who won" : "Night falls", onClick: advance },
+    over: { label: "Play again", onClick: () => s.emit("host:again") },
+  };
+  const action = actions[view.phase];
+  const progress = h.progress
+    ? `${h.progress.done} of ${h.progress.total} ${view.phase === "vote" ? "votes in" : view.phase === "reveal" ? "have seen their card" : "phones done"}`
+    : null;
+  if (!action && !progress) return null;
+  return (
+    <div className="mt-2 flex items-center gap-3 rounded-[22px] bg-noir-2/90 px-4 py-3">
+      <p className="min-w-0 flex-1 text-[0.9rem] leading-snug">
+        <span className="font-semibold text-gold">Host</span>
+        {progress && <span className="block text-ivory-dim">{progress}</span>}
+      </p>
+      {action && (
+        <button className="btn btn-gold min-h-[44px] shrink-0 px-5 text-[0.95rem]" onClick={action.onClick}>
+          {action.label}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -192,13 +354,14 @@ function Lobby({ view }: { view: PlayerView }) {
     <section className="flex flex-1 flex-col justify-center">
       <h1 className="display text-[clamp(2.4rem,11vw,3.4rem)]">You&rsquo;re in, {view.me.name}</h1>
       <p className="mt-4 text-[1.1rem] text-ivory-dim">
-        Look for your name on the big screen. The host starts the game once 4 to 15 players have joined.
+        The host starts the game once 4 to 15 players have joined. Join the voice room below to talk while you wait.
       </p>
       <p className="mt-10 font-semibold">{view.players.length} at the table</p>
       <ul className="mt-3 flex flex-wrap gap-2">
         {view.players.map((p) => (
           <li key={p.id} className={`rounded-full px-4 py-2 ${p.id === view.me.id ? "bg-gold text-noir" : "bg-noir-2"}`}>
             {p.name}
+            {p.host && <span className="ml-1.5 text-[0.8rem] font-semibold">host</span>}
             {p.bot && <span className="ml-1.5 text-[0.8rem] font-semibold text-gold">bot</span>}
           </li>
         ))}
@@ -347,7 +510,7 @@ function Dawn({ view }: { view: PlayerView }) {
       <Narration text={view.narration} />
       <div className="mt-auto flex flex-col gap-3">
         <Notes view={view} />
-        <p className="text-[0.95rem] text-ivory-dim">Look up at the big screen. The host starts the discussion.</p>
+        <p className="text-[0.95rem] text-ivory-dim">The host starts the discussion.</p>
       </div>
     </section>
   );
@@ -358,7 +521,7 @@ function Day({ view }: { view: PlayerView }) {
   return (
     <section className="flex flex-1 flex-col gap-5 pt-3">
       <Timer view={view} label="Discuss" />
-      <p className="text-[1.1rem] text-ivory-dim">Talk it out, out loud. Who is lying?</p>
+      <p className="text-[1.1rem] text-ivory-dim">Talk it out, out loud or in the voice room. Who is lying?</p>
       <BotTalk view={view} />
       <ul className="flex flex-wrap gap-2">
         {alive.map((p) => (
@@ -443,7 +606,7 @@ function Result({ view }: { view: PlayerView }) {
         </p>
       )}
       <Narration text={view.narration} />
-      <p className="mt-auto text-[0.95rem] text-ivory-dim">Night is coming. Watch the big screen.</p>
+      <p className="mt-auto text-[0.95rem] text-ivory-dim">Night is coming. The host brings it on.</p>
     </section>
   );
 }
@@ -473,7 +636,7 @@ function Spectator({ view }: { view: PlayerView }) {
     <section className="flex flex-1 flex-col gap-5 pt-3">
       <h1 className="display text-[clamp(2.4rem,11vw,3.4rem)]">You&rsquo;re out</h1>
       <p className="text-[1.1rem]">
-        Stay silent until the game ends. No hints, no faces. Now: <strong>{phaseText[view.phase] ?? ""}</strong>
+        No hints and no faces until the game ends. In the voice room, only other players who are out can hear you. Now: <strong>{phaseText[view.phase] ?? ""}</strong>
       </p>
       {view.allRoles ? (
         <>

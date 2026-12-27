@@ -8,6 +8,7 @@ import {
   DEFAULT_SETTINGS,
   MAX_PLAYERS,
   MIN_PLAYERS,
+  type HostControls,
   type HostView,
   type Note,
   type Phase,
@@ -17,6 +18,7 @@ import {
   type Role,
   type RoundRecord,
   type Settings,
+  type VoiceRules,
   type VoteResult,
 } from "./types";
 
@@ -46,6 +48,11 @@ export class Room {
   endsAt: number | null = null;
   narration: string | null = null;
   lastActivity = Date.now();
+  /** The seat of the person who made the room, when they play too. Host controls follow this seat. */
+  hostPlayerId: string | null = null;
+  /** Who is in the voice room. epoch changes each time they (re)join, so peers reconnect. */
+  voice = new Map<string, { epoch: number; muted: boolean }>();
+  private voiceEpoch = 0;
 
   private timer: ReturnType<typeof setTimeout> | null = null;
   private nightPicks = new Map<string, string>(); // playerId -> targetId
@@ -174,7 +181,7 @@ export class Room {
 
   /* ---------------- lobby ---------------- */
 
-  join(rawName: string): { ok: true; player: Player } | { ok: false; error: string } {
+  join(rawName: string, asHost = false): { ok: true; player: Player } | { ok: false; error: string } {
     const name = rawName.replace(/\s+/g, " ").trim().slice(0, 16);
     if (!name) return { ok: false, error: "Please enter a name." };
     if (this.phase !== "lobby") return { ok: false, error: "This game has already started." };
@@ -183,6 +190,7 @@ export class Room {
       return { ok: false, error: "Someone already has that name. Try another." };
     const player: Player = { id: id(), token: token(), name, role: null, alive: true, connected: true, ready: false };
     this.players.push(player);
+    if (asHost) this.hostPlayerId = player.id;
     this.touch();
     return { ok: true, player };
   }
@@ -210,8 +218,9 @@ export class Room {
   kick(pid: string) {
     if (this.phase !== "lobby") return null;
     const p = this.byId(pid);
-    if (!p) return null;
+    if (!p || p.id === this.hostPlayerId) return null; // the host can't remove themselves
     this.players = this.players.filter((x) => x.id !== pid);
+    this.voice.delete(pid);
     this.touch();
     return p;
   }
@@ -242,6 +251,7 @@ export class Room {
         typeof s.revealOnElimination === "boolean" ? s.revealOnElimination : cur.revealOnElimination,
       theme: s.theme === "school" || s.theme === "space" || s.theme === "village" ? s.theme : cur.theme,
       botSkill: s.botSkill === "easy" || s.botSkill === "sharp" ? s.botSkill : cur.botSkill,
+      mafiaNightVoice: typeof s.mafiaNightVoice === "boolean" ? s.mafiaNightVoice : cur.mafiaNightVoice,
     };
     this.touch();
   }
@@ -565,7 +575,9 @@ export class Room {
     this.chat = [];
     this.phase = "lobby";
     this.round = 0;
-    this.players = this.players.filter((p) => p.connected);
+    // people who left drop off; the host's own seat always stays
+    this.players = this.players.filter((p) => p.connected || p.id === this.hostPlayerId);
+    for (const pid of [...this.voice.keys()]) if (!this.byId(pid)) this.voice.delete(pid);
     this.players.forEach((p) => {
       p.role = null;
       p.alive = true;
@@ -582,7 +594,74 @@ export class Room {
     this.clearBots();
   }
 
+  /* ---------------- voice room ---------------- */
+
+  voiceJoin(pid: string) {
+    const p = this.byId(pid);
+    if (!p || p.bot) return null;
+    const v = { epoch: ++this.voiceEpoch, muted: this.voice.get(pid)?.muted ?? false };
+    this.voice.set(pid, v);
+    this.touch();
+    return v.epoch;
+  }
+  voiceLeave(pid: string) {
+    if (this.voice.delete(pid)) this.touch();
+  }
+  voiceMute(pid: string, muted: boolean) {
+    const v = this.voice.get(pid);
+    if (v && v.muted !== muted) {
+      v.muted = muted;
+      this.touch();
+    }
+  }
+
+  /**
+   * Can a's voice reach b right now? The game decides, not the phones:
+   * lobby and game over: everyone. Day phases: the living are heard by all; players who are out
+   * only reach each other. Night: silence, except mafia to mafia (if the house rule allows) and
+   * players who are out, among themselves.
+   */
+  canHear(aId: string, bId: string) {
+    if (aId === bId) return false;
+    const a = this.byId(aId), b = this.byId(bId);
+    if (!a || !b || a.bot || b.bot) return false;
+    if (this.phase === "lobby" || this.phase === "over") return true;
+    if (!a.alive) return !b.alive;
+    if (this.phase === "night") {
+      return this.settings.mafiaNightVoice && a.role === "mafia" && b.role === "mafia" && b.alive;
+    }
+    return true;
+  }
+
+  voiceRules(pid: string): VoiceRules {
+    const me = this.byId(pid);
+    const links: VoiceRules["links"] = {};
+    for (const [other] of this.voice) {
+      if (other === pid) continue;
+      links[other] = { send: this.canHear(pid, other), recv: this.canHear(other, pid) };
+    }
+    const canTalk = this.players.some((x) => this.canHear(pid, x.id));
+    // the wording only depends on public facts (phase, alive), so every phone reads the same at night
+    let note = "Everyone in the room can hear you.";
+    if (this.phase === "night") note = "Night. The table is silent until dawn.";
+    else if (me && !me.alive && this.phase !== "lobby" && this.phase !== "over")
+      note = "You're out. Only other players who are out can hear you.";
+    else if (this.phase !== "lobby" && this.phase !== "over") note = "Talk it out. The whole table can hear you.";
+    return { links, note, canTalk };
+  }
+
   /* ---------------- views ---------------- */
+
+  hostControls(joinUrl: string): HostControls {
+    return {
+      joinUrl,
+      settings: this.settings,
+      canStart: this.canStart,
+      startBlocker: this.phase === "lobby" ? this.startBlocker : null,
+      plannedRoles: roleCounts(Math.max(this.players.length, MIN_PLAYERS), this.settings.mafiaCount),
+      progress: this.progress(),
+    };
+  }
 
   private publicPlayers(showAll: boolean): PublicPlayer[] {
     return this.players.map((p) => ({
@@ -592,6 +671,8 @@ export class Room {
       connected: p.connected,
       ...(p.bot ? { bot: true } : {}),
       ...((showAll || this.revealed.has(p.id)) && p.role ? { role: p.role } : {}),
+      ...(p.id === this.hostPlayerId ? { host: true } : {}),
+      ...(this.voice.has(p.id) ? { voice: { ...this.voice.get(p.id)! } } : {}),
     }));
   }
 
@@ -633,7 +714,7 @@ export class Room {
     };
   }
 
-  playerView(pid: string): PlayerView | null {
+  playerView(pid: string, joinUrl = ""): PlayerView | null {
     const p = this.byId(pid);
     if (!p) return null;
     const over = this.phase === "over";
@@ -692,6 +773,8 @@ export class Room {
       winner: this.winner,
       allRoles: seeAll ? this.players.filter((x) => x.role).map((x) => ({ name: x.name, role: x.role! })) : null,
       chat: this.publicChat(),
+      host: pid === this.hostPlayerId ? this.hostControls(joinUrl) : null,
+      voice: this.voiceRules(pid),
     };
   }
 }
