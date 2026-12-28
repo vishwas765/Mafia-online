@@ -1,4 +1,5 @@
 "use client";
+import { AccountLink } from "@/components/player-account";
 /**
  * The website's front page. Hero: the asteroid belt planet from 21st (@kedhareswer), in ivory on noir.
  * The title can be shattered by throwing a rock at it (drag a rock out of the belt and fling it).
@@ -55,6 +56,7 @@ export default function Home() {
 
   return (
     <main>
+      <AccountLink />
       <AsteroidBeltPlanet height="min(100svh, 980px)" params={narrow ? PLANET_NARROW : PLANET_WIDE} aria-label="A cratered planet with a belt of asteroids circling it">
         <div className="pointer-events-none flex h-full flex-col justify-end px-[var(--gutter)] pb-[clamp(2rem,6vh,4.5rem)]">
           <h1 data-shatter className="display w-fit text-[clamp(3.2rem,8.4vw,8rem)] leading-[0.88]">

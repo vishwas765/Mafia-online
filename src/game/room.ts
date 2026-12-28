@@ -2,6 +2,7 @@
  * One game room: all rules and state live here, on the server.
  * Phones and the host screen only ever receive views built by hostView() / playerView().
  */
+import { bots, faceIndex } from "./portraits";
 import { BOT_NAMES, botLine, chooseNight, chooseVote, type ChatLine, type Personality } from "./bots";
 import { dealRoles, minPlayersFor, roleCounts } from "./roles";
 import {
@@ -23,6 +24,7 @@ import {
 } from "./types";
 
 export interface Player {
+  portrait?: number;
   id: string;
   token: string;
   name: string;
@@ -52,6 +54,9 @@ export class Room {
   hostPlayerId: string | null = null;
   /** Who is in the voice room. epoch changes each time they (re)join, so peers reconnect. */
   voice = new Map<string, { epoch: number; muted: boolean }>();
+  /** Host moderation: players the host muted one by one, and "Mute everyone" (never the host). */
+  hostMuted = new Set<string>();
+  voiceMuteAll = false;
   private voiceEpoch = 0;
 
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -64,6 +69,7 @@ export class Room {
   private revealed = new Set<string>(); // ids whose role is public
   private notes = new Map<string, Note[]>();
   private records: RoundRecord[] = [];
+  private matchId?: string;
   private winner: Winner = null;
   private pendingWinner: Winner = null;
   readonly publicLog: PublicEvent[] = [];
@@ -181,14 +187,14 @@ export class Room {
 
   /* ---------------- lobby ---------------- */
 
-  join(rawName: string, asHost = false): { ok: true; player: Player } | { ok: false; error: string } {
+  join(rawName: string, asHost = false, portrait?: number): { ok: true; player: Player } | { ok: false; error: string } {
     const name = rawName.replace(/\s+/g, " ").trim().slice(0, 16);
     if (!name) return { ok: false, error: "Please enter a name." };
     if (this.phase !== "lobby") return { ok: false, error: "This game has already started." };
     if (this.players.length >= MAX_PLAYERS) return { ok: false, error: `This room is full (${MAX_PLAYERS} players).` };
     if (this.players.some((p) => p.name.toLowerCase() === name.toLowerCase()))
       return { ok: false, error: "Someone already has that name. Try another." };
-    const player: Player = { id: id(), token: token(), name, role: null, alive: true, connected: true, ready: false };
+    const player: Player = { id: id(), token: token(), name, portrait: faceIndex(portrait), role: null, alive: true, connected: true, ready: false };
     this.players.push(player);
     if (asHost) this.hostPlayerId = player.id;
     this.touch();
@@ -201,6 +207,7 @@ export class Room {
     const name = BOT_NAMES.find((n) => !used.has(n.toLowerCase())) ?? `Bot ${this.players.length + 1}`;
     const personalities: Personality[] = ["bold", "quiet", "friendly"];
     const bot: Player = {
+      portrait: bots.findIndex((_,i) => !this.bots.some(b => b.portrait === i)),
       id: id(),
       token: token(),
       name,
@@ -221,6 +228,7 @@ export class Room {
     if (!p || p.id === this.hostPlayerId) return null; // the host can't remove themselves
     this.players = this.players.filter((x) => x.id !== pid);
     this.voice.delete(pid);
+    this.hostMuted.delete(pid);
     this.touch();
     return p;
   }
@@ -251,7 +259,6 @@ export class Room {
         typeof s.revealOnElimination === "boolean" ? s.revealOnElimination : cur.revealOnElimination,
       theme: s.theme === "school" || s.theme === "space" || s.theme === "village" ? s.theme : cur.theme,
       botSkill: s.botSkill === "easy" || s.botSkill === "sharp" ? s.botSkill : cur.botSkill,
-      mafiaNightVoice: typeof s.mafiaNightVoice === "boolean" ? s.mafiaNightVoice : cur.mafiaNightVoice,
     };
     this.touch();
   }
@@ -272,6 +279,7 @@ export class Room {
 
   start() {
     if (!this.canStart) return;
+    this.matchId = crypto.randomUUID();
     const roles = dealRoles(this.players.length, this.settings.mafiaCount);
     this.players.forEach((p, i) => {
       p.role = roles[i];
@@ -615,21 +623,37 @@ export class Room {
     }
   }
 
+  /** Is this player silenced by the host? The host is never silenced. */
+  isHostMuted(pid: string) {
+    if (pid === this.hostPlayerId) return false;
+    return this.voiceMuteAll || this.hostMuted.has(pid);
+  }
+  hostMute(pid: string, muted: boolean) {
+    const p = this.byId(pid);
+    if (!p || p.bot || pid === this.hostPlayerId) return;
+    if (muted) this.hostMuted.add(pid);
+    else this.hostMuted.delete(pid);
+    this.touch();
+  }
+  /** Lifting "Mute everyone" keeps the players the host muted one by one. */
+  hostMuteAll(muted: boolean) {
+    this.voiceMuteAll = muted;
+    this.touch();
+  }
+
   /**
-   * Can a's voice reach b right now? The game decides, not the phones:
-   * lobby and game over: everyone. Day phases: the living are heard by all; players who are out
-   * only reach each other. Night: silence, except mafia to mafia (if the house rule allows) and
-   * players who are out, among themselves.
+   * Can a's voice reach b right now? The game decides, not the phones. Voice is public and
+   * continuous (request 04): the same rules day and night, so nothing reconnects at a phase change.
+   * Lobby and game over: everyone. Otherwise the living are heard by all, players who are out only
+   * reach each other, and anyone the host muted is heard by nobody.
    */
   canHear(aId: string, bId: string) {
     if (aId === bId) return false;
     const a = this.byId(aId), b = this.byId(bId);
     if (!a || !b || a.bot || b.bot) return false;
+    if (this.isHostMuted(aId)) return false;
     if (this.phase === "lobby" || this.phase === "over") return true;
     if (!a.alive) return !b.alive;
-    if (this.phase === "night") {
-      return this.settings.mafiaNightVoice && a.role === "mafia" && b.role === "mafia" && b.alive;
-    }
     return true;
   }
 
@@ -642,12 +666,14 @@ export class Room {
     }
     const canTalk = this.players.some((x) => this.canHear(pid, x.id));
     // the wording only depends on public facts (phase, alive), so every phone reads the same at night
-    let note = "Everyone in the room can hear you.";
-    if (this.phase === "night") note = "Night. The table is silent until dawn.";
-    else if (me && !me.alive && this.phase !== "lobby" && this.phase !== "over")
+    // the wording only depends on public facts (phase, alive), never on a role
+    let note = "Voice is public: everyone at the table hears you, day and night.";
+    if (me && !me.alive && this.phase !== "lobby" && this.phase !== "over")
       note = "You're out. Only other players who are out can hear you.";
-    else if (this.phase !== "lobby" && this.phase !== "over") note = "Talk it out. The whole table can hear you.";
-    return { links, note, canTalk };
+    else if (this.phase === "night") note = "Night. Voice stays on and is public: the whole table hears you.";
+    const hostMuted = this.isHostMuted(pid);
+    if (hostMuted) note = "Muted by the host. You can still listen.";
+    return { links, note, canTalk, hostMuted };
   }
 
   /* ---------------- views ---------------- */
@@ -660,6 +686,7 @@ export class Room {
       startBlocker: this.phase === "lobby" ? this.startBlocker : null,
       plannedRoles: roleCounts(Math.max(this.players.length, MIN_PLAYERS), this.settings.mafiaCount),
       progress: this.progress(),
+      voiceMuteAll: this.voiceMuteAll,
     };
   }
 
@@ -669,10 +696,11 @@ export class Room {
       name: p.name,
       alive: p.alive,
       connected: p.connected,
+      portrait: p.portrait,
       ...(p.bot ? { bot: true } : {}),
       ...((showAll || this.revealed.has(p.id)) && p.role ? { role: p.role } : {}),
       ...(p.id === this.hostPlayerId ? { host: true } : {}),
-      ...(this.voice.has(p.id) ? { voice: { ...this.voice.get(p.id)! } } : {}),
+      ...(this.voice.has(p.id) ? { voice: { ...this.voice.get(p.id)!, hostMuted: this.isHostMuted(p.id) } } : {}),
     }));
   }
 
@@ -700,6 +728,7 @@ export class Room {
       endsAt: this.endsAt,
       players: this.publicPlayers(over),
       settings: this.settings,
+      voiceMuteAll: this.voiceMuteAll,
       canStart: this.canStart,
       startBlocker: this.phase === "lobby" ? this.startBlocker : null,
       plannedRoles: roleCounts(Math.max(this.players.length, MIN_PLAYERS), this.settings.mafiaCount),
@@ -730,6 +759,7 @@ export class Room {
 
     return {
       kind: "player",
+      ...(over ? { matchId: this.matchId } : {}),
       code: this.code,
       phase: this.phase,
       round: this.round,

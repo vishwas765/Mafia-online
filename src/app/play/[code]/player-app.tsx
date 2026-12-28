@@ -1,9 +1,12 @@
 "use client";
+import { CharacterPreview, Picker, PlayerTile } from "@/components/identity";
+import { AccountLink, useCharacter, useSaveSeat } from "@/components/player-account";
 import { useCallback, useEffect, useState } from "react";
 import HoldReveal from "@/components/hold-reveal";
 import { EjectScene, WinReveal } from "@/components/game-moments";
 import MicroSlats from "@/components/MicroSlats/MicroSlats";
-import VoiceJoin, { VoiceIsland, useLeaveVoiceOnExit, useVoice } from "@/components/voice-bar";
+import VoiceCast from "@/components/voice-cast";
+import VoiceJoin, { VoiceIsland, VoiceModeration, inCall, useLeaveVoiceOnExit, useVoice } from "@/components/voice-bar";
 import { DealButtons, HostBadge, MafiaPicker, SettingsPanel, TableList, useJoinUrl, useQr } from "@/components/host-controls";
 import { ROLE_INFO } from "@/game/roles";
 import type { PlayerView, Role } from "@/game/types";
@@ -22,6 +25,8 @@ const ROLE_TEXT: Record<Role, string> = {
 export default function PlayerApp({ code }: { code: string }) {
   const key = `mafia-online:${code}`;
   const [view, setView] = useState<PlayerView | null>(null);
+  const character = useCharacter();
+  const syncNotice = useSaveSeat(view);
   const [needName, setNeedName] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +80,7 @@ export default function PlayerApp({ code }: { code: string }) {
     e.preventDefault();
     setJoining(true);
     setError(null);
-    getSocket().emit("player:join", { code, name, token: store.get(key) ?? undefined }, (r) => {
+    getSocket().emit("player:join", { code, name, portrait: character.portrait, token: store.get(key) ?? undefined }, (r) => {
       setJoining(false);
       if (r.ok) store.set(key, r.token);
       else setError(r.error);
@@ -105,10 +110,15 @@ export default function PlayerApp({ code }: { code: string }) {
         />
       </div>
       {/* the top bar: the Live Activity takes the title's place while you're in the voice room */}
-      <header className="sticky top-0 z-30 -mx-5 flex min-h-[56px] items-center justify-between gap-3 md:grid md:min-h-[68px] md:grid-cols-[1fr_auto_1fr] bg-noir/90 px-5 py-1.5 text-[0.95rem] text-ivory-dim backdrop-blur-md">
-        <TopTitle view={view} />
-        <span className="tabular shrink-0 md:col-start-3 md:justify-self-end">Room {code}</span>
-      </header>
+      <div className="sticky top-0 z-30 -mx-5 bg-noir/90 px-5 pb-1 backdrop-blur-md">
+        <header className="flex min-h-[56px] items-center justify-between gap-3 py-1.5 text-[0.95rem] text-ivory-dim md:grid md:min-h-[68px] md:grid-cols-[1fr_auto_1fr]">
+          <TopTitle view={view} />
+          <span className="tabular shrink-0 md:col-start-3 md:justify-self-end">Room {code}</span>
+        </header>
+        {/* the voice cast: everyone in voice, peeking over a ledge; they rise when they talk */}
+        {view && <VoiceCast view={view} />}
+      </div>
+      {syncNotice}
       {!online && (
         <p role="status" className="mt-2 rounded-2xl bg-noir-2 px-4 py-3 text-[0.95rem]">
           Reconnecting. Your seat is saved.
@@ -120,9 +130,11 @@ export default function PlayerApp({ code }: { code: string }) {
           <p className="text-ivory-dim">Ask the host to let you join again.</p>
         </Center>
       ) : needName && !view ? (
-        <form onSubmit={join} className="flex flex-1 flex-col justify-center gap-6">
-          <h1 className="display text-[clamp(2.6rem,12vw,3.6rem)]">Take a seat</h1>
-          <div>
+        <form onSubmit={join} className="join-form flex flex-1 flex-col justify-center gap-6">
+          <h1 className="jf-title display text-[clamp(2.6rem,12vw,3.6rem)]">Take a seat</h1>
+          <div className="jf-account empty:hidden"><AccountLink room={code}/></div>
+          <Picker value={character.portrait} onChange={character.choose}/>
+          <div className="jf-name">
             <label htmlFor="name" className="mb-2 block font-semibold">
               Your name
             </label>
@@ -149,7 +161,7 @@ export default function PlayerApp({ code }: { code: string }) {
               </p>
             )}
           </div>
-          <button className="btn btn-gold w-full" disabled={!name.trim() || joining}>
+          <button className="jf-go btn btn-gold w-full" disabled={!name.trim() || joining || character.loading}>
             {joining ? "Joining" : "Join the game"}
           </button>
         </form>
@@ -171,7 +183,7 @@ export default function PlayerApp({ code }: { code: string }) {
  */
 function TopTitle({ view }: { view: PlayerView | null }) {
   const snap = useVoice(view);
-  const live = !!view && snap.status === "on";
+  const live = !!view && inCall(snap.status);
   return (
     <>
       <span className={`display shrink-0 text-[1.2rem] text-ivory md:col-start-1 ${live ? "hidden md:inline" : ""}`}>Mafia Online</span>
@@ -268,6 +280,10 @@ function HostLobby({ view }: { view: PlayerView }) {
         <HostBadge />
       </p>
       <h1 className="display mt-2 text-[clamp(2.4rem,11vw,3.4rem)]">Invite the table</h1>
+      {(() => {
+        const mine = view.players.find((p) => p.id === view.me.id);
+        return mine ? <div className="mt-5"><CharacterPreview player={mine} /></div> : null;
+      })()}
       <div className="mt-5 flex items-center gap-5">
         <div className="shrink-0 rounded-[22px] bg-ivory p-2.5">
           {qr ? (
@@ -302,6 +318,8 @@ function HostLobby({ view }: { view: PlayerView }) {
       </p>
       <DealButtons players={n} canStart={h.canStart} />
       <SettingsPanel settings={h.settings} />
+      {/* host mute works even if the host hasn't joined the voice room */}
+      {view.players.some((p) => p.voice && !p.host) && <VoiceModeration players={view.players} muteAll={h.voiceMuteAll} />}
       <p className="mt-6 text-[0.95rem] text-ivory-dim">
         Playing in one room with a TV?{" "}
         <a className="font-semibold text-ivory underline underline-offset-4" href={`/screen/${view.code}`} target="_blank" rel="noopener">
@@ -331,9 +349,11 @@ function HostStrip({ view }: { view: PlayerView }) {
   const progress = h.progress
     ? `${h.progress.done} of ${h.progress.total} ${view.phase === "vote" ? "votes in" : view.phase === "reveal" ? "have seen their card" : "phones done"}`
     : null;
-  if (!action && !progress) return null;
+  const anyVoice = view.players.some((p) => p.voice && !p.host);
+  if (!action && !progress && !anyVoice) return null;
   return (
-    <div className="mt-2 flex items-center gap-3 rounded-[22px] bg-noir-2/90 px-4 py-3">
+    <div className="mt-2 rounded-[22px] bg-noir-2/90 px-4 py-3">
+    <div className="flex items-center gap-3">
       <p className="min-w-0 flex-1 text-[0.9rem] leading-snug">
         <span className="font-semibold text-gold">Host</span>
         {progress && <span className="block text-ivory-dim">{progress}</span>}
@@ -344,25 +364,34 @@ function HostStrip({ view }: { view: PlayerView }) {
         </button>
       )}
     </div>
+      {anyVoice && (
+        <details className="mt-2">
+          <summary className="min-h-[44px] cursor-pointer py-2 text-[0.9rem] font-semibold text-ivory-dim">Voice controls</summary>
+          <VoiceModeration players={view.players} muteAll={h.voiceMuteAll} compact />
+        </details>
+      )}
+    </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
 
 function Lobby({ view }: { view: PlayerView }) {
+  const mine = view.players.find((p) => p.id === view.me.id);
   return (
     <section className="flex flex-1 flex-col justify-center">
       <h1 className="display text-[clamp(2.4rem,11vw,3.4rem)]">You&rsquo;re in, {view.me.name}</h1>
       <p className="mt-4 text-[1.1rem] text-ivory-dim">
         The host starts the game once 4 to 15 players have joined. Join the voice room below to talk while you wait.
       </p>
+      {mine && <div className="mt-8"><CharacterPreview player={mine} /></div>}
       <p className="mt-10 font-semibold">{view.players.length} at the table</p>
-      <ul className="mt-3 flex flex-wrap gap-2">
+      <ul className="seat-grid mt-3">
         {view.players.map((p) => (
-          <li key={p.id} className={`rounded-full px-4 py-2 ${p.id === view.me.id ? "bg-gold text-noir" : "bg-noir-2"}`}>
-            {p.name}
-            {p.host && <span className="ml-1.5 text-[0.8rem] font-semibold">host</span>}
-            {p.bot && <span className="ml-1.5 text-[0.8rem] font-semibold text-gold">bot</span>}
+          <li key={p.id}>
+            <PlayerTile player={p} me={p.id === view.me.id}>
+              {(p.host || p.bot) && <span className="seat-tag">{p.host ? "host" : "bot"}</span>}
+            </PlayerTile>
           </li>
         ))}
       </ul>

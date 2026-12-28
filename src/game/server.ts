@@ -16,6 +16,8 @@ interface Seat {
   hostSockets: Set<string>; // the host's big screen (controls)
   watchSockets: Set<string>; // view-only big screens (no controls)
   playerSockets: Map<string, Set<string>>; // playerId -> socket ids (a phone can reconnect)
+  /** playerId -> the one socket (tab) that holds that seat's voice session */
+  voiceSockets: Map<string, string>;
 }
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // no I or O, they look like 1 and 0
@@ -92,21 +94,40 @@ export function attachGame(io: IO, joinBase: () => string) {
     /** the seat this socket plays as */
     let playerId: string | null = null;
 
-    /** Host controls: the host's big screen, or the host's own seat. Nobody else. */
-    const isHost = () => !!seat && (hostScreen || (!!playerId && playerId === seat.room.hostPlayerId));
+    /**
+     * Host controls: this room's host screen (still registered as one), or this room's host seat.
+     * Identity flags are cleared on every switch (detach), so they never carry over to another room.
+     */
+    const isHost = () =>
+      !!seat && ((hostScreen && seat.hostSockets.has(socket.id)) || (!!playerId && playerId === seat.room.hostPlayerId && !!seat.playerSockets.get(playerId)?.has(socket.id)));
 
     const leaveSeat = () => {
       if (!seat || !playerId) return;
       const set = seat.playerSockets.get(playerId);
       set?.delete(socket.id);
-      if (!set || set.size === 0) {
-        seat.room.setConnected(playerId, false);
+      if (!set || set.size === 0) seat.room.setConnected(playerId, false);
+      // only the tab that holds the voice session can end it
+      if (seat.voiceSockets.get(playerId) === socket.id) {
+        seat.voiceSockets.delete(playerId);
         seat.room.voiceLeave(playerId);
       }
     };
 
+    /** Leave every membership this socket holds and forget who it was. */
+    const detach = () => {
+      if (!seat) return;
+      leaveSeat();
+      seat.hostSockets.delete(socket.id);
+      seat.watchSockets.delete(socket.id);
+      const old = seat;
+      seat = null;
+      hostScreen = false;
+      playerId = null;
+      push(old);
+    };
+
     const bindPlayer = (s: Seat, pid: string) => {
-      if (seat && playerId && (seat !== s || playerId !== pid)) leaveSeat();
+      if (seat && (seat !== s || playerId !== pid || hostScreen)) detach();
       seat = s;
       playerId = pid;
       const set = s.playerSockets.get(pid) ?? new Set();
@@ -119,6 +140,7 @@ export function attachGame(io: IO, joinBase: () => string) {
     socket.on("host:create", async (p, ack) => {
       if (typeof ack !== "function") return;
       if (!(await hostAllowed(p?.accessToken))) return ack({ ok: false, error: "signin" });
+      detach();
       if (rooms.size >= MAX_ROOMS) {
         // drop the longest-idle room to make space
         const oldest = [...rooms.entries()].sort((a, b) => a[1].room.lastActivity - b[1].room.lastActivity)[0];
@@ -128,7 +150,7 @@ export function attachGame(io: IO, joinBase: () => string) {
         }
       }
       const code = newCode();
-      const s: Seat = { room: null as unknown as Room, hostSockets: new Set(), watchSockets: new Set(), playerSockets: new Map() };
+      const s: Seat = { room: null as unknown as Room, hostSockets: new Set(), watchSockets: new Set(), playerSockets: new Map(), voiceSockets: new Map() };
       s.room = new Room(
         code,
         () => push(s),
@@ -146,7 +168,7 @@ export function attachGame(io: IO, joinBase: () => string) {
 
       // "Host and play": the host takes the first seat and plays from this device
       if (typeof p?.name === "string") {
-        const r = s.room.join(p.name, true);
+        const r = s.room.join(p.name, true, p.portrait);
         if (!r.ok) {
           rooms.delete(code);
           s.room.destroy();
@@ -167,6 +189,7 @@ export function attachGame(io: IO, joinBase: () => string) {
     socket.on("host:resume", ({ code, hostToken }, ack) => {
       const s = rooms.get(String(code).toUpperCase());
       if (!s || s.room.hostToken !== hostToken) return ack({ ok: false });
+      detach();
       seat = s;
       hostScreen = true;
       s.hostSockets.add(socket.id);
@@ -175,21 +198,23 @@ export function attachGame(io: IO, joinBase: () => string) {
     });
 
     // The big-screen host changes their mind and takes a seat on this same device.
-    socket.on("host:sit", ({ name }, ack) => {
+    socket.on("host:sit", ({ name, portrait }, ack) => {
       if (typeof ack !== "function") return;
-      if (!seat || !hostScreen) return ack({ ok: false, error: "Only the host can do that." });
+      if (!seat || !hostScreen || !seat.hostSockets.has(socket.id)) return ack({ ok: false, error: "Only the host can do that." });
       if (seat.room.hostPlayerId) return ack({ ok: false, error: "The host already has a seat." });
-      const r = seat.room.join(String(name ?? ""), true);
+      const r = seat.room.join(String(name ?? ""), true, portrait);
       if (!r.ok) return ack(r);
-      seat.hostSockets.delete(socket.id);
+      const s = seat;
+      s.hostSockets.delete(socket.id);
       hostScreen = false;
       ack({ ok: true, token: r.player.token });
-      bindPlayer(seat, r.player.id);
+      bindPlayer(s, r.player.id);
     });
 
     socket.on("watch:join", ({ code }, ack) => {
       const s = rooms.get(String(code ?? "").toUpperCase());
       if (!s) return typeof ack === "function" && ack({ ok: false });
+      detach();
       seat = s;
       s.watchSockets.add(socket.id);
       if (typeof ack === "function") ack({ ok: true });
@@ -204,15 +229,23 @@ export function attachGame(io: IO, joinBase: () => string) {
     socket.on("host:advance", asHost((s) => s.room.advance()));
     socket.on("host:again", asHost((s) => s.room.playAgain()));
     socket.on("host:addBot", asHost((s) => s.room.addBot()));
+    socket.on("host:voiceMute", (p) => {
+      if (!isHost() || !p || typeof p.playerId !== "string") return;
+      seat!.room.hostMute(p.playerId, !!p.muted);
+    });
+    socket.on("host:voiceMuteAll", (p) => {
+      if (isHost()) seat!.room.hostMuteAll(!!p?.muted);
+    });
     socket.on("host:kick", ({ playerId: target }) => {
       if (!isHost()) return;
       const p = seat!.room.kick(String(target));
       if (!p) return;
       for (const sid of seat!.playerSockets.get(p.id) ?? []) io.to(sid).emit("kicked");
       seat!.playerSockets.delete(p.id);
+      seat!.voiceSockets.delete(p.id);
     });
 
-    socket.on("player:join", ({ code, name, token }, ack) => {
+    socket.on("player:join", ({ code, name, token, portrait }, ack) => {
       const s = rooms.get(String(code ?? "").toUpperCase());
       if (!s) return ack({ ok: false, error: "No game with that code. Check the code with your host." });
       // a stored token means this phone already has a seat: give it back
@@ -221,7 +254,7 @@ export function attachGame(io: IO, joinBase: () => string) {
         ack({ ok: true, token: existing.token });
         return bindPlayer(s, existing.id);
       }
-      const r = s.room.join(String(name ?? ""));
+      const r = s.room.join(String(name ?? ""), false, portrait);
       if (!r.ok) return ack(r);
       ack({ ok: true, token: r.player.token });
       bindPlayer(s, r.player.id);
@@ -247,28 +280,52 @@ export function attachGame(io: IO, joinBase: () => string) {
     /* ---------- voice room: the server only passes connection messages between two seats ---------- */
     socket.on("voice:join", (_p, ack) => {
       if (typeof ack !== "function") return;
+      // test knob only (never set in production): hold the reply to test Leave while joining
+      const hold = Number(process.env.VOICE_TEST_JOIN_DELAY_MS || 0);
+      if (hold > 0 && !joinHeld) {
+        joinHeld = true;
+        setTimeout(() => {
+          joinHeld = false;
+          admit(ack);
+        }, hold);
+        return;
+      }
+      admit(ack);
+    });
+    let joinHeld = false;
+    const admit = (ack: (r: { ok: true; epoch: number; iceServers: { urls: string | string[]; username?: string; credential?: string }[] } | { ok: false }) => void) => {
       if (!seat || !playerId) return ack({ ok: false });
+      // one voice session per seat: a newer tab takes over and the old one is told to stop
+      const prev = seat.voiceSockets.get(playerId);
+      if (prev && prev !== socket.id) io.to(prev).emit("voice:ended");
       const epoch = seat.room.voiceJoin(playerId);
       if (epoch === null) return ack({ ok: false });
+      seat.voiceSockets.set(playerId, socket.id);
       ack({ ok: true, epoch, iceServers: iceServers() });
+    };
+    const holdsVoice = () => !!seat && !!playerId && seat.voiceSockets.get(playerId) === socket.id;
+    socket.on("voice:leave", (p) => {
+      if (!holdsVoice()) return;
+      // a Leave from an older admission (a late reply after a newer join) must not end this one
+      if (typeof p?.epoch === "number" && p.epoch !== seat!.room.voice.get(playerId!)?.epoch) return;
+      seat!.voiceSockets.delete(playerId!);
+      seat!.room.voiceLeave(playerId!);
     });
-    socket.on("voice:leave", () => seat && playerId && seat.room.voiceLeave(playerId));
-    socket.on("voice:mute", (p) => seat && playerId && seat.room.voiceMute(playerId, !!p?.muted));
+    socket.on("voice:mute", (p) => holdsVoice() && seat!.room.voiceMute(playerId!, !!p?.muted));
     socket.on("voice:signal", (p) => {
-      if (!seat || !playerId || !p || typeof p.to !== "string" || !p.data) return;
-      const { room } = seat;
-      // both sides must be in this room's voice room; the data is relayed untouched
-      if (!room.voice.has(playerId) || !room.voice.has(p.to)) return;
-      const json = JSON.stringify(p.data);
-      if (json.length > 20000) return;
-      for (const sid of seat.playerSockets.get(p.to) ?? []) io.to(sid).emit("voice:signal", { from: playerId, data: p.data });
+      if (!holdsVoice() || !p || typeof p.to !== "string" || !p.data) return;
+      const { room } = seat!;
+      const mine = room.voice.get(playerId!);
+      const theirs = room.voice.get(p.to);
+      // both in this room's voice room, and meant for the receiver's current session
+      if (!mine || !theirs || p.toEpoch !== theirs.epoch) return;
+      if (JSON.stringify(p.data).length > 20000) return;
+      const target = seat!.voiceSockets.get(p.to);
+      if (target) io.to(target).emit("voice:signal", { from: playerId!, fromEpoch: mine.epoch, data: p.data });
     });
 
     socket.on("disconnect", () => {
-      if (!seat) return;
-      seat.hostSockets.delete(socket.id);
-      seat.watchSockets.delete(socket.id);
-      leaveSeat();
+      detach();
     });
   });
 }

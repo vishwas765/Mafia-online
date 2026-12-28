@@ -1,0 +1,107 @@
+.player-link,.guest-link,.night-login a {color:#efe7d8;text-decoration:none}
+.player-link {position:absolute;top:max(22px,env(safe-area-inset-top));right:5%;z-index:20;display:flex;align-items:center;gap:10px;border:1px solid #ffffff40;border-radius:40px;padding:8px 18px;min-height:44px;background:#13100eed;font-weight:600}
+.portrait {display:inline-block;vertical-align:middle;width:34px;height:34px;object-fit:contain;border-radius:50%;background:#463829;margin-right:4px}
+.night-login {background:#100f0e;display:grid;grid-template-columns:54% 46%;min-height:100svh}
+.login-art,.cast-banner {position:relative;isolation:isolate;overflow:hidden;background:repeating-linear-gradient(106deg,#ffffff06 0 1px,transparent 1px 11px),radial-gradient(ellipse at 47% 55%,#bb793a 0%,#664324 38%,#271e17 66%,#120f0e)}
+.orbit {width:85%;aspect-ratio:1;position:absolute;top:47%;left:50%;transform:translate(-50%,-50%);border-radius:100%;background:linear-gradient(143deg,#f6d48f,#b27230 74%);outline:1px solid #ffda9166;outline-offset:14px}
+.login-art img {position:absolute;bottom:12%;height:71%;width:81%;object-fit:contain;object-position:center bottom;left:-17%;filter:brightness(.77)}
+.login-art img+img {left:21%;bottom:-2%;height:88%;width:97%;filter:drop-shadow(-20px 0 22px #24171366)}
+.login-art:after,.cast-banner:after {content:"";position:absolute;inset:0;background:linear-gradient(transparent 63%,#100f0e 100%);pointer-events:none}
+.credit,.eyebrow {font:700 11px var(--font-body),sans-serif;letter-spacing:.19em;text-transform:uppercase;color:#e4bf77}
+.credit {position:absolute;bottom:42px;left:9%;z-index:1}
+.login-copy {width:min(78%,410px);margin:auto;min-height:100svh;padding:40px 0;display:flex;flex-direction:column;justify-content:space-between;gap:38px}
+.wordmark,.login-copy h1,.cast-banner strong,.totals strong {font:440 26px/1.06 var(--font-display),serif;letter-spacing:-.05em}
+.login-copy h1 {font-size:clamp(44px,5.5vw,78px);margin:18px 0}
+.login-copy p {color:#c1b7aa;font-size:18px;line-height:1.45;max-width:34ch;margin:0 0 34px}
+.login-copy .btn {display:flex;width:100%;border-radius:50px;align-items:center;justify-content:center;gap:10px;background:#efe7d8;color:#161412;min-height:55px;font:650 17px var(--font-body),sans-serif}
+.guest-link {display:block;text-align:center;padding:20px 0}
+.night-login small,.ledger small {font-size:14px;color:#b5ab9b}
+.cast {width:100%;margin:14px auto;max-width:560px;min-width:0}
+.cast-banner {display:flex;align-items:center;border-radius:18px;height:clamp(130px,22svh,208px);padding-left:6%;background-color:#362315;border:1px solid #edca852e}
+.cast-banner:before {content:"";width:50%;aspect-ratio:1;position:absolute;right:3%;top:12%;border-radius:50%;background:linear-gradient(#f5cf82,#986424);outline:1px solid #e6bf7059;outline-offset:6px}
+.cast-banner img {position:absolute;right:0;bottom:-12%;width:56%;height:110%;object-fit:contain;object-position:center bottom}
+.cast-banner>div {position:relative;z-index:1}
+.cast-banner strong {display:block;font-size:clamp(34px,7vw,54px);margin-top:10px;color:#fff4de}
+.cast-banner .eyebrow {font-size:10px;color:#ffe4ae;letter-spacing:.13em}
+.cast-grid {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:7px;margin-top:10px}
+.cast-grid button {position:relative;aspect-ratio:1;overflow:hidden;background:linear-gradient(#39342e,#211e1c);border-radius:12px;border:1px solid #ffffff17;cursor:pointer;padding:0}
+.cast-grid img {width:100%;height:100%;object-fit:contain;object-position:center bottom;display:block}
+.cast-grid button:hover {border-color:#ffe2aa}
+.cast-grid button[aria-pressed=true] {outline:2px solid #e6bf70;outline-offset:1px;background:#a07640}
+.cast-grid b {background:#ffdc90;color:#100f0e;position:absolute;right:0;bottom:0;font:700 12px/18px sans-serif;border-radius:9px 0 0 0;width:18px}
+.cast-grid button:focus-visible {outline:3px solid white;outline-offset:2px}
+.ledger {margin:24px 0 10px;border:1px solid #ebcb922e;border-radius:20px;background:#191714;padding:22px 5%}
+.totals,.recent {display:flex;align-items:center;font-size:14px;color:#c2b9ab}
+.totals {justify-content:space-between;margin:20px 0}
+.totals strong {display:block;font-size:clamp(28px,6vw,40px);margin-bottom:4px;font-variant-numeric:tabular-nums;color:#efe7d8}
+.totals div:nth-child(2) strong {color:#edc77e}
+.recent {border-top:1px solid #ffffff17;padding-top:14px;gap:6px}
+.recent span {width:24px;text-align:center;font-weight:700;line-height:25px;border-radius:6px;color:#efe7d8;background:#35302a}
+.recent span[title=Win] {color:#f4cd83;background:#513e25}
+@media(max-width:740px){
+.night-login {grid-template-columns:1fr;grid-template-rows:36svh auto}
+.login-art .credit {display:none}
+.login-art img {width:68%;height:91%;left:-4%;bottom:-8%}
+.login-art img+img {width:77%;height:110%;bottom:-17%;left:28%}
+.orbit {width:min(70%,300px);top:68%}
+.login-copy {width:86%;min-height:64svh;gap:24px;padding:12px 0 26px}
+.login-copy .wordmark {position:absolute;top:20px;left:6%;text-shadow:0 1px 6px #100f0e}
+.login-copy h1 {font-size:48px}
+.login-copy small {text-align:center}
+}
+.cast {container-type:inline-size}
+@container (max-width:405px) {
+.cast-grid {grid-template-columns:repeat(4,minmax(0,1fr))}
+.cast-grid button {aspect-ratio:1.32}
+.cast-banner {height:138px}
+.cast-banner .eyebrow {font-size:9px;letter-spacing:.07em}
+.cast-banner strong {font-size:12cqw}
+}
+
+/* ---------- your character, after you sit down ---------- */
+.me-card {position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;height:116px;padding-left:22px;border-radius:18px;border:1px solid #edca852e;
+  background:repeating-linear-gradient(106deg,#ffffff06 0 1px,transparent 1px 11px),radial-gradient(ellipse at 80% 70%,#bb793a 0%,#664324 40%,#271e17 72%,#120f0e)}
+.me-card:before {content:"";position:absolute;right:16px;top:14px;height:150%;aspect-ratio:1;border-radius:50%;background:linear-gradient(#f5cf82,#986424);outline:1px solid #e6bf7059;outline-offset:5px;z-index:-1}
+.me-card>div {position:relative;z-index:1}
+.me-card strong {display:block;margin-top:6px;font:440 34px/1 var(--font-display),serif;letter-spacing:-.04em;color:#fff4de}
+.me-card .eyebrow {font-size:10px;color:#ffe4ae;letter-spacing:.13em}
+.me-card img {position:absolute;right:6px;bottom:-14px;height:128px;width:128px;object-fit:contain;object-position:center bottom}
+
+/* ---------- seats at the table: face + full name ---------- */
+.seat-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:10px;list-style:none;padding:0}
+.seat-grid.is-big {grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:14px}
+.seat-tile {position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 6px 10px;border-radius:16px;background:#1b1916;min-height:100%}
+.seat-tile.is-me {background:#3a2d1c;box-shadow:inset 0 0 0 1.5px #c9a45c99}
+.seat-face {display:block;width:64px;height:64px;border-radius:50%;overflow:hidden;background:radial-gradient(circle at 50% 60%,#8a5a2c,#2a201a 72%)}
+.seat-grid.is-big .seat-face {width:88px;height:88px}
+.seat-face img {width:100%;height:100%;object-fit:cover;object-position:50% 8%;transform:scale(1.08);transform-origin:50% 20%}
+.seat-name {max-width:100%;text-align:center;font-weight:600;font-size:15px;line-height:1.2;overflow-wrap:anywhere}
+.seat-grid.is-big .seat-name {font-size:17px}
+.seat-tag {font-size:11px;font-weight:700;color:#e4bf77}
+.seat-note {font-size:12px;color:#b5ab9b}
+.seat-kick {position:absolute;top:4px;right:4px;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;color:#b5ab9b;font-size:18px}
+.seat-kick:hover {background:#2a2622;color:#efe7d8}
+.seat-kick:focus-visible {outline:2px solid #c9a45c;outline-offset:1px}
+
+/* ---------- decorative cast row (the "Just host" card) ---------- */
+.cast-row {position:relative;display:flex;justify-content:center;padding-bottom:0}
+.cast-row img {width:clamp(52px,15vw,84px);height:clamp(52px,15vw,84px);margin:0 -9px;object-fit:cover;object-position:50% 0%;transform:translateY(22px);clip-path:inset(0 0 22px 0)}
+.cast-row:after {content:"";position:absolute;left:4%;right:4%;bottom:-2px;height:22px;border-radius:999px;background:#000}
+
+/* ---------- laptop: the join page uses the width ---------- */
+@media (min-width:1024px){
+.join-form {width:min(1040px,92vw);margin-inline:calc((100% - min(1040px,92vw)) / 2);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);column-gap:56px;row-gap:22px;align-content:center;
+  grid-template-rows:1fr auto auto auto auto 1fr;grid-template-areas:". cast" "title cast" "account cast" "name cast" "go cast" ". cast"}
+.join-form .jf-title {grid-area:title;align-self:end;font-size:4.2rem}
+.join-form .jf-account {grid-area:account}
+.join-form .jf-name {grid-area:name}
+.join-form .jf-go {grid-area:go;align-self:start}
+.join-form .cast {grid-area:cast;margin:0;max-width:none;align-self:center}
+.join-form .cast-banner {height:300px}
+}
+/* laptop login: keep the busts near their painted size, standing on the bottom edge */
+@media (min-width:741px){
+.login-art img {height:min(56%,470px);width:auto;aspect-ratio:1;bottom:0;left:2%;-webkit-mask-image:linear-gradient(transparent,#000 14%);mask-image:linear-gradient(transparent,#000 14%)}
+.login-art img+img {height:min(74%,600px);width:auto;bottom:0;left:30%}
+}
+@media (prefers-reduced-motion:reduce){ .seat-kick {transition:none} }

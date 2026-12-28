@@ -9,9 +9,11 @@ export default function GoogleButton({ next }: { next: string }) {
     setBusy(true);
     setErr(null);
     const supabase = createClient();
+    // Supabase allows the exact callback. Keep the return path on this browser.
+    document.cookie = `mafia_return=${encodeURIComponent(next)}; Path=/auth/callback; Max-Age=600; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}` },
+      options: { redirectTo: `${window.location.origin}/auth/callback` },
     });
     if (error) {
       setErr(error.message);

@@ -34,8 +34,6 @@ export interface Settings {
   theme: Theme;
   /** "sharp" bots act on what they learn (detective claims, revealed roles); "easy" bots mostly guess. */
   botSkill: "easy" | "sharp";
-  /** Voice room: may the mafia whisper to each other at night? */
-  mafiaNightVoice: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -49,7 +47,6 @@ export const DEFAULT_SETTINGS: Settings = {
   revealOnElimination: true,
   theme: "village",
   botSkill: "sharp",
-  mafiaNightVoice: true,
 };
 
 export const MIN_PLAYERS = 4;
@@ -84,6 +81,7 @@ export interface RoundRecord {
 /* ---------- views sent to screens ---------- */
 
 export interface PublicPlayer {
+  portrait?: number;
   id: string;
   name: string;
   alive: boolean;
@@ -95,7 +93,7 @@ export interface PublicPlayer {
   /** The player who made the room and holds the host controls. */
   host?: boolean;
   /** In the voice room right now, and whether their mic is muted. */
-  voice?: { epoch: number; muted: boolean };
+  voice?: { epoch: number; muted: boolean; hostMuted: boolean };
 }
 
 export interface HostView {
@@ -113,6 +111,7 @@ export interface HostView {
   startBlocker: string | null;
   /** The roles this table would get right now. */
   plannedRoles: { mafia: number; doctor: number; detective: number; villager: number };
+  voiceMuteAll: boolean;
   /** Night/reveal/vote progress as a bare count: never who. */
   progress: { done: number; total: number } | null;
   narration: string | null;
@@ -133,6 +132,8 @@ export interface HostControls {
   startBlocker: string | null;
   plannedRoles: { mafia: number; doctor: number; detective: number; villager: number };
   progress: { done: number; total: number } | null;
+  /** "Mute everyone" is on (covers players who join later; never the host). */
+  voiceMuteAll: boolean;
 }
 
 /** Who this phone may talk to and hear in the voice room right now. Decided by the server. */
@@ -143,6 +144,8 @@ export interface VoiceRules {
   note: string;
   /** Can anyone hear me at all right now? */
   canTalk: boolean;
+  /** The host has muted me (alone, or with "Mute everyone"). I can still listen. */
+  hostMuted: boolean;
 }
 
 export interface PublicChat {
@@ -166,6 +169,7 @@ export interface Note {
 }
 
 export interface PlayerView {
+  matchId?: string;
   kind: "player";
   code: string;
   phase: Phase;
@@ -210,22 +214,27 @@ export interface PlayerView {
 export interface ClientToServer {
   /** With a name, the host also takes a seat and plays from this device. */
   "host:create": (
-    p: { accessToken?: string; name?: string },
+    p: { accessToken?: string; name?: string; portrait?: number },
     ack: (
       r: { ok: true; code: string; hostToken: string; token?: string } | { ok: false; error: "signin" | string }
     ) => void
   ) => void;
   /** The big-screen host takes a seat on this device. */
-  "host:sit": (p: { name: string }, ack: (r: { ok: true; token: string } | { ok: false; error: string }) => void) => void;
+  "host:sit": (p: { name: string; portrait?: number }, ack: (r: { ok: true; token: string } | { ok: false; error: string }) => void) => void;
   /** A view-only big screen: no controls. */
   "watch:join": (p: { code: string }, ack: (r: { ok: boolean }) => void) => void;
   "voice:join": (
     p: Record<string, never>,
     ack: (r: { ok: true; epoch: number; iceServers: { urls: string | string[]; username?: string; credential?: string }[] } | { ok: false }) => void
   ) => void;
-  "voice:leave": () => void;
+  /** epoch: the admission being left; a Leave for an older one is ignored. */
+  "voice:leave": (p?: { epoch?: number }) => void;
   "voice:mute": (p: { muted: boolean }) => void;
-  "voice:signal": (p: { to: string; data: VoiceSignal }) => void;
+  /** toEpoch: the receiver's voice session this message is meant for; stale ones are dropped. */
+  "voice:signal": (p: { to: string; toEpoch: number; data: VoiceSignal }) => void;
+  /** Host moderation: stop one player (or everyone but the host) from being heard. */
+  "host:voiceMute": (p: { playerId: string; muted: boolean }) => void;
+  "host:voiceMuteAll": (p: { muted: boolean }) => void;
   "host:resume": (p: { code: string; hostToken: string }, ack: (r: { ok: boolean }) => void) => void;
   "host:settings": (p: Partial<Settings>) => void;
   "host:start": () => void;
@@ -234,7 +243,7 @@ export interface ClientToServer {
   "host:again": () => void;
   "host:addBot": () => void;
   "player:join": (
-    p: { code: string; name: string; token?: string },
+    p: { code: string; name: string; portrait?: number; token?: string },
     ack: (r: { ok: true; token: string } | { ok: false; error: string }) => void
   ) => void;
   "player:resume": (p: { code: string; token: string }, ack: (r: { ok: boolean; error?: string }) => void) => void;
@@ -246,9 +255,13 @@ export interface ClientToServer {
 export interface ServerToClient {
   state: (v: HostView | PlayerView) => void;
   kicked: () => void;
-  "voice:signal": (p: { from: string; data: VoiceSignal }) => void;
+  "voice:signal": (p: { from: string; fromEpoch: number; data: VoiceSignal }) => void;
+  /** This tab's voice session ended elsewhere (another tab joined voice for the same seat). */
+  "voice:ended": () => void;
 }
 
 export type VoiceSignal =
   | { cid: string; kind: "offer" | "answer"; sdp: string }
-  | { cid: string; kind: "ice"; candidate: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null } };
+  | { cid: string; kind: "ice"; candidate: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null } }
+  /** the answering side lost its link: asks the caller to rebuild it */
+  | { cid: string; kind: "repair" };

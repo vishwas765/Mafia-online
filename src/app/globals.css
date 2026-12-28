@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./identity.css";
 
 /*
   Mafia Online: noir palette.
@@ -191,4 +192,180 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .voice-bars.is-live i { animation: none; height: 10px; }
   .voice-pop { animation: none; }
+}
+
+/* ---------- voice cast: portraits peeking over a ledge under the top bar ---------- */
+.voice-cast {
+  --face: 48px;
+  --peek: 20px; /* idle: hair and both eyes show over the ledge (eyes sit near 32% of the art) */
+  margin: 2px auto 0;
+  width: min(100%, 34rem);
+  pointer-events: none;
+}
+@media (min-width: 768px) {
+  .voice-cast { --face: 56px; --peek: 24px; }
+}
+.voice-cast-stage {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  height: calc(var(--face) + 12px);
+  overflow: hidden; /* the bottom edge is the ledge: faces below it are hidden behind it */
+  padding: 0 4px;
+}
+.voice-cast-slot {
+  position: relative;
+  flex: none;
+  height: var(--face);
+  display: flex;
+  justify-content: center;
+  transform: translateY(calc(var(--face) - var(--peek)));
+  transition: transform 220ms cubic-bezier(0.4, 0, 1, 1); /* settling down: quick, no bounce */
+}
+.voice-cast-slot.is-enter,
+.voice-cast-slot.is-leave {
+  transform: translateY(calc(var(--face) + 4px)); /* fully behind the ledge */
+}
+.voice-cast-slot.is-enter { transition: none; }
+.voice-cast-slot.is-in:not(.is-up) { transition: transform 420ms cubic-bezier(0.34, 1.4, 0.64, 1); } /* joining: slides up into the peek */
+.voice-cast-slot.is-leave { transition: transform 200ms cubic-bezier(0.5, 0, 0.9, 0.4); }
+.voice-cast-slot.is-up {
+  transform: translateY(4px);
+  transition: transform 380ms cubic-bezier(0.3, 1.6, 0.55, 1); /* rise with a small overshoot */
+}
+.voice-cast-face {
+  width: var(--face);
+  height: var(--face);
+  object-fit: cover;
+  object-position: 50% 0%;
+  border-radius: 46% 46% 12% 12%;
+  user-select: none;
+  animation: voice-cast-bob 3.2s steps(19, end) infinite; /* idle breath, on twos */
+  animation-delay: var(--bob-delay, 0s);
+}
+/* Acting, after the painterly animation notes: a squash before the rise (anticipation),
+   a stretch with a small head tilt (the accent), then a settle into a hold that keeps breathing.
+   The idle breath is stepped on twos (about 12 poses a second) so it reads drawn, not floaty. */
+.voice-cast-face {
+  transform-origin: 50% 100%;
+  transition: filter 220ms ease;
+  animation-timing-function: steps(19, end);
+}
+.voice-cast-stage.has-speaker .voice-cast-slot:not(.is-up) .voice-cast-face {
+  filter: brightness(0.78) saturate(0.85); /* the talker keeps the brightest value */
+}
+.voice-cast-slot.is-up .voice-cast-face {
+  /* warm key from above, a thin gold rim on the silhouette */
+  filter: drop-shadow(0 -1px 0 rgba(232, 196, 120, 0.75)) drop-shadow(0 0 6px rgba(232, 196, 120, 0.22));
+  animation:
+    voice-cast-pop 520ms cubic-bezier(0.3, 0.7, 0.4, 1) both,
+    voice-cast-breathe 2.4s 520ms steps(29, end) infinite;
+}
+/* out of the game: the face stays, drained of colour, and stops breathing */
+.voice-cast-slot.is-dead .voice-cast-face,
+.voice-cast-stage.has-speaker .voice-cast-slot.is-dead:not(.is-up) .voice-cast-face {
+  filter: grayscale(1) brightness(0.55) contrast(1.05);
+  animation: none;
+}
+.voice-cast-slot.is-dead.is-up .voice-cast-face { filter: grayscale(1) brightness(0.8); }
+@keyframes voice-cast-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+@keyframes voice-cast-pop {
+  0% { transform: translateY(2px) scale(1.04, 0.93); }      /* anticipation: squash down */
+  30% { transform: translateY(-3px) scale(0.97, 1.05) rotate(-3deg); } /* stretch up, head tilts */
+  62% { transform: translateY(0) scale(1.01, 0.99) rotate(1.5deg); }   /* follow-through */
+  100% { transform: none; }                                  /* settle */
+}
+@keyframes voice-cast-breathe {
+  0%, 100% { transform: none; }
+  50% { transform: scale(1.012, 1.02) rotate(-0.6deg); }
+}
+/* The speaking capsule: the Design B pill's own language (warm black, gold meter) in miniature,
+   grown out of the speaker's head. Its four bars are the person's real voice, low to high. */
+.voice-cast-bubble {
+  position: absolute;
+  top: 0;
+  right: -10px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #000;
+  box-shadow: 0 0 0 1.5px var(--noir), 0 0 0 2.5px color-mix(in srgb, var(--gold) 55%, transparent);
+  color: var(--gold-hi);
+  opacity: 0;
+  transform: scale(0.5);
+  transform-origin: 0% 100%; /* grows out of the head it belongs to */
+  transition: opacity 90ms ease, transform 140ms cubic-bezier(0.4, 0, 1, 1); /* leaves faster than it comes */
+}
+.voice-cast-bubble i {
+  display: block;
+  width: 2.5px;
+  height: 11px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleY(0.28);
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+.voice-cast-bubble i:nth-child(1) { transform: scaleY(calc(0.28 + var(--b0, 0) * 0.72)); opacity: calc(0.6 + var(--b0, 0) * 0.4); }
+.voice-cast-bubble i:nth-child(2) { transform: scaleY(calc(0.28 + var(--b1, 0) * 0.72)); opacity: calc(0.6 + var(--b1, 0) * 0.4); }
+.voice-cast-bubble i:nth-child(3) { transform: scaleY(calc(0.28 + var(--b2, 0) * 0.72)); opacity: calc(0.6 + var(--b2, 0) * 0.4); }
+.voice-cast-bubble i:nth-child(4) { transform: scaleY(calc(0.28 + var(--b3, 0) * 0.72)); opacity: calc(0.6 + var(--b3, 0) * 0.4); }
+.voice-cast-slot.is-up .voice-cast-bubble {
+  opacity: 1;
+  transform: none;
+  /* a critically damped spring, no wobble: it is status, not a toy */
+  transition: opacity 120ms ease 60ms,
+    transform 420ms linear(0, 0.21 6%, 0.6 16%, 0.86 27%, 0.97 40%, 1.005 55%, 1);
+  transition-delay: 60ms;
+}
+.voice-cast-slot.is-dead .voice-cast-bubble { color: var(--ivory-dim); box-shadow: 0 0 0 1.5px var(--noir), 0 0 0 2.5px rgba(181, 171, 155, 0.4); }
+.voice-cast-muted {
+  position: absolute;
+  bottom: calc(var(--face) - var(--peek) - 2px);
+  right: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ivory) center / 10px no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230e0d0c' stroke-width='3' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M4 4l16 16'/%3E%3C/svg%3E");
+}
+.voice-cast-slot.is-up .voice-cast-muted { bottom: 2px; }
+.voice-cast-ledge {
+  display: flex;
+  justify-content: center;
+  height: 20px;
+  margin-top: -1px;
+  border-radius: 999px;
+  background: #000;
+  padding: 0 4px;
+  overflow: hidden;
+}
+.voice-cast-ledge.is-bare { height: 6px; transition: height 160ms ease; } /* a crowded table: names hide, the ledge stays a thin edge */
+.voice-cast-name {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 0.68rem;
+  line-height: 20px;
+  color: var(--ivory-dim);
+  transition: opacity 160ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-cast-slot,
+  .voice-cast-slot.is-up,
+  .voice-cast-slot.is-in:not(.is-up),
+  .voice-cast-slot.is-leave,
+  .voice-cast-bubble { transition: none; }
+  .voice-cast-face,
+  .voice-cast-slot.is-up .voice-cast-face,
+  .voice-cast-slot.is-up .voice-cast-bubble i { animation: none; }
 }

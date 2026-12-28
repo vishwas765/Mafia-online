@@ -1,4 +1,6 @@
 "use client";
+import { CastRow, Picker } from "@/components/identity";
+import { useCharacter } from "@/components/player-account";
 /**
  * The big screen (projector or laptop). It only ever receives HostView, which never contains
  * a living player's role, a night choice or who is acting. Safe to show to the whole room.
@@ -8,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { EjectScene, WinReveal } from "@/components/game-moments";
 import MicroSlats from "@/components/MicroSlats/MicroSlats";
 import { BotBadge, DealButtons, HostBadge, MafiaPicker, SettingsPanel, TableList, useJoinUrl, useQr } from "@/components/host-controls";
+import { VoiceModeration } from "@/components/voice-bar";
 import { ROLE_INFO } from "@/game/roles";
 import { MAX_PLAYERS, type HostView, type Role } from "@/game/types";
 import { fmt, getSocket, store, useCountdown } from "@/lib/client";
@@ -90,10 +93,10 @@ export default function HostApp({ watchCode }: { watchCode?: string }) {
     });
   };
   /** "Host and play": take the first seat and go to the player screen, with the host controls. */
-  const hostAndPlay = async (name: string) => {
+  const hostAndPlay = async (name: string, portrait: number) => {
     return new Promise<string | null>((resolve) => {
       void accessToken().then((t) =>
-        getSocket().emit("host:create", { accessToken: t, name }, (r) => {
+        getSocket().emit("host:create", { accessToken: t, name, portrait }, (r) => {
           if (!r.ok) {
             if (r.error === "signin") window.location.href = "/login?next=/host";
             return resolve(r.error);
@@ -240,9 +243,10 @@ function HostChoice({
 }: {
   defaultName: string;
   onHostOnly: () => void;
-  onHostAndPlay: (name: string) => Promise<string | null>;
+  onHostAndPlay: (name: string, portrait: number) => Promise<string | null>;
 }) {
   const [name, setName] = useState(defaultName);
+  const character = useCharacter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -252,7 +256,7 @@ function HostChoice({
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const err = await onHostAndPlay(name);
+    const err = await onHostAndPlay(name, character.portrait);
     if (err) {
       setError(err);
       setBusy(false);
@@ -272,6 +276,7 @@ function HostChoice({
             Take a seat at the table on this device and get a secret character like everyone else. The host controls sit on your screen.
             No big screen needed.
           </p>
+          <Picker value={character.portrait} onChange={character.choose}/>
           <label htmlFor="host-name" className="mt-6 block font-semibold">
             Your name
           </label>
@@ -292,7 +297,7 @@ function HostChoice({
               {error}
             </p>
           )}
-          <button className="btn btn-gold mt-6 w-full" disabled={!name.trim() || busy}>
+          <button className="btn btn-gold mt-6 w-full" disabled={!name.trim() || busy || character.loading}>
             {busy ? "Opening the room" : "Open the room and sit down"}
           </button>
         </form>
@@ -302,6 +307,9 @@ function HostChoice({
             Keep this laptop as the big screen: it shows the join code, the timer and the story, and holds the controls. Everyone else plays on
             their phones.
           </p>
+          <div className="my-8 flex flex-1 items-center justify-center">
+            <CastRow from={3} count={6} />
+          </div>
           <button className="btn btn-ivory mt-auto w-full" onClick={onHostOnly}>
             Use this as the big screen
           </button>
@@ -363,6 +371,7 @@ function Lobby({ view, readOnly, defaultName }: { view: HostView; readOnly: bool
             </p>
             <DealButtons players={n} canStart={view.canStart} />
             <SettingsPanel settings={view.settings} />
+            <VoiceModeration players={view.players} muteAll={view.voiceMuteAll} />
           </>
         )}
       </section>
@@ -375,6 +384,7 @@ function TakeASeat({ defaultName }: { defaultName: string }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const character = useCharacter();
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (defaultName) setName((n) => n || defaultName.slice(0, 16));
@@ -395,7 +405,7 @@ function TakeASeat({ defaultName }: { defaultName: string }) {
       onSubmit={(e) => {
         e.preventDefault();
         setBusy(true);
-        getSocket().emit("host:sit", { name }, (r) => {
+        getSocket().emit("host:sit", { name, portrait: character.portrait }, (r) => {
           if (!r.ok) {
             setBusy(false);
             return setError(r.error);
@@ -411,6 +421,7 @@ function TakeASeat({ defaultName }: { defaultName: string }) {
       }}
     >
       <div className="min-w-[12rem] flex-1">
+        <Picker value={character.portrait} onChange={character.choose}/>
         <label htmlFor="sit-name" className="block font-semibold">
           Your name at the table
         </label>
@@ -430,7 +441,7 @@ function TakeASeat({ defaultName }: { defaultName: string }) {
           </p>
         )}
       </div>
-      <button className="btn btn-gold min-h-[48px] px-6 text-[1rem]" disabled={!name.trim() || busy}>
+      <button className="btn btn-gold min-h-[48px] px-6 text-[1rem]" disabled={!name.trim() || busy || character.loading}>
         Sit down
       </button>
       <button type="button" className="btn btn-ghost min-h-[48px] px-5 text-[1rem]" onClick={() => setOpen(false)}>
@@ -561,6 +572,7 @@ function Stage({ view, readOnly }: { view: HostView; readOnly: boolean }) {
             </button>
           </div>
         )}
+        {!readOnly && view.players.some((p) => p.voice) && <VoiceModeration players={view.players} muteAll={view.voiceMuteAll} />}
       </section>
 
       <aside className="lg:col-span-5">

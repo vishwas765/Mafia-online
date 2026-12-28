@@ -52,7 +52,7 @@ const httpServer = createServer((req, res) => {
   res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": "2" });
   res.end(WAKING);
 });
-const io = new Server(httpServer, { cors: { origin: "*" }, pingInterval: 10000, pingTimeout: 8000 });
+const io = new Server(httpServer, { cors: { origin: "*" }, pingInterval: 10000, pingTimeout: 25000 });
 attachGame(io, joinBase);
 httpServer.listen(port, "0.0.0.0", () => console.log(`\n  Port ${port} open. Starting the pages...`));
 

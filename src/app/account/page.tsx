@@ -2,6 +2,10 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { supabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { ProfilePicker } from "@/components/player-account";
+import { Stats } from "@/components/identity";
+import { faceIndex } from "@/game/portraits";
+import { recordCard } from "@/lib/record";
 import ProfileForm from "./profile-form";
 
 export const metadata = { title: "Your profile · Mafia Online" };
@@ -23,11 +27,13 @@ export default async function AccountPage() {
           Mafia Online
         </Link>
         <Link href="/host" className="btn btn-ghost min-h-[44px] px-5 text-[1rem]">
-          Back to hosting
+          Host a game
         </Link>
       </div>
       <h1 className="display mt-12 text-[clamp(2.6rem,9vw,3.6rem)]">Your profile</h1>
       <p className="mt-3 text-ivory-dim">{user.email}</p>
+      <Stats record={recordCard(user.user_metadata.mafia_record)} />
+      <ProfilePicker initial={faceIndex(user.user_metadata.mafia_avatar)} />
       <ProfileForm
         userId={user.id}
         initialName={profile?.display_name ?? ""}

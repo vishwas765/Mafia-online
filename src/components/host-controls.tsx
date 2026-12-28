@@ -1,4 +1,5 @@
 "use client";
+import { PlayerTile } from "./identity";
 /**
  * The host controls, shared by the big screen and the host's own phone, so they look and work
  * the same wherever the host is. Every command is checked again on the server: only the host's
@@ -119,12 +120,6 @@ export function SettingsPanel({ settings }: { settings: Settings }) {
             <option value="easy">Easy</option>
           </select>
         </Row>
-        <Row label="Mafia whisper at night" id="nightvoice">
-          <select id="nightvoice" className={select} value={settings.mafiaNightVoice ? "yes" : "no"} onChange={(e) => set({ mafiaNightVoice: e.target.value === "yes" })}>
-            <option value="yes">Yes, in the voice room</option>
-            <option value="no">No, silence for all</option>
-          </select>
-        </Row>
         <Row label="Show role when out" id="reveal">
           <select id="reveal" className={select} value={settings.revealOnElimination ? "yes" : "no"} onChange={(e) => set({ revealOnElimination: e.target.value === "yes" })}>
             <option value="yes">Yes</option>
@@ -215,32 +210,27 @@ export function DealButtons({ players, canStart }: { players: number; canStart: 
   );
 }
 
-/** The lobby table with remove buttons. The host's own seat has a crown and can't be removed. */
+/** The lobby table with remove buttons: each seat is the character's face with the full name under it.
+ * The host's own seat is tagged and can't be removed. */
 export function TableList({ players, meId, controls, compact }: { players: PublicPlayer[]; meId?: string; controls: boolean; compact?: boolean }) {
   const s = getSocket();
   return (
-    <ul className={`mt-6 grid gap-3 ${compact ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4"}`}>
+    <ul className={`seat-grid mt-6 ${compact ? "" : "is-big"}`}>
       {players.map((p) => (
-        <li
-          key={p.id}
-          className={`group flex min-h-[64px] items-center justify-between gap-2 rounded-2xl px-5 ${p.id === meId ? "bg-gold/20" : "bg-noir-2"}`}
-        >
-          <span className={`min-w-0 truncate font-semibold ${compact ? "text-[1.05rem]" : "text-[1.25rem]"}`}>
-            {p.name}
-            {p.id === meId && <span className="font-normal text-ivory-dim"> (you)</span>}
-            {p.host && <HostBadge />}
-            {p.bot && <BotBadge />}
-            {!p.connected && <span className="block text-[0.85rem] font-normal text-ivory-dim">reconnecting</span>}
-          </span>
-          {controls && !p.host && (
-            <button
-              className="grid size-10 shrink-0 place-items-center rounded-full text-ivory-dim hover:bg-noir-3 hover:text-ivory"
-              aria-label={`Remove ${p.name}`}
-              onClick={() => s.emit("host:kick", { playerId: p.id })}
-            >
-              <span aria-hidden="true">×</span>
-            </button>
-          )}
+        <li key={p.id}>
+          <PlayerTile player={p} me={p.id === meId}>
+            {(p.host || p.bot || p.id === meId) && <span className="seat-tag">{p.host ? "host" : p.bot ? "bot" : "you"}</span>}
+            {!p.connected && <span className="seat-note">reconnecting</span>}
+            {controls && !p.host && (
+              <button
+                className="seat-kick"
+                aria-label={`Remove ${p.name}`}
+                onClick={() => s.emit("host:kick", { playerId: p.id })}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            )}
+          </PlayerTile>
         </li>
       ))}
     </ul>
