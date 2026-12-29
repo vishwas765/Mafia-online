@@ -17,8 +17,8 @@ export function CharacterPreview({player, label="Your character"}: {player: Face
 }
 
 /** One seat at the table: the character's face, with the player's full name under it. */
-export function PlayerTile({player, me, children}: {player: Face & {name: string}; me?: boolean; children?: React.ReactNode}) {
-  return <div className={`seat-tile ${me ? "is-me" : ""}`}>
+export function PlayerTile({player, me, dead, children}: {player: Face & {name: string}; me?: boolean; dead?: boolean; children?: React.ReactNode}) {
+  return <div className={`seat-tile ${me ? "is-me" : ""} ${dead ? "is-dead" : ""}`}>
     <span className="seat-face"><img alt="" src={portraitUrl(player)}/></span>
     <span className="seat-name">{player.name}</span>
     {children}

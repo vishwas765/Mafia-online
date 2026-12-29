@@ -90,7 +90,7 @@ export default function PlayerApp({ code }: { code: string }) {
   useLeaveVoiceOnExit();
   const night = view?.phase === "night";
   return (
-    <main className="mx-auto flex min-h-svh max-w-[560px] flex-col px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
+    <main className="mx-auto flex min-h-svh max-w-[560px] flex-col px-5 lg:max-w-[1180px] lg:px-10 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
       {/* MicroSlats from React Bits, the same sea of slats as the host screen. It dims at night. */}
       <div className="fixed inset-0 -z-10" aria-hidden="true">
         <MicroSlats
@@ -110,7 +110,7 @@ export default function PlayerApp({ code }: { code: string }) {
         />
       </div>
       {/* the top bar: the Live Activity takes the title's place while you're in the voice room */}
-      <div className="sticky top-0 z-30 -mx-5 bg-noir/90 px-5 pb-1 backdrop-blur-md">
+      <div className="sticky top-0 z-30 -mx-5 bg-noir/90 px-5 pb-1 backdrop-blur-md lg:-mx-10 lg:px-10">
         <header className="flex min-h-[56px] items-center justify-between gap-3 py-1.5 text-[0.95rem] text-ivory-dim md:grid md:min-h-[68px] md:grid-cols-[1fr_auto_1fr]">
           <TopTitle view={view} />
           <span className="tabular shrink-0 md:col-start-3 md:justify-self-end">Room {code}</span>
@@ -170,7 +170,7 @@ export default function PlayerApp({ code }: { code: string }) {
       ) : (
         <>
           <Game view={view} />
-          <VoiceJoin view={view} />
+          <div className="lg:w-[min(100%,580px)]"><VoiceJoin view={view} /></div>
         </>
       )}
     </main>
@@ -240,10 +240,38 @@ function Game({ view }: { view: PlayerView }) {
   else if (phase === "vote") screen = <Vote view={view} />;
   else screen = <Result view={view} />;
   return (
-    <>
-      {view.host && <HostStrip view={view} />}
-      {screen}
-    </>
+    <div className="game-stage">
+      <div className="game-main">
+        {view.host && <HostStrip view={view} />}
+        {screen}
+      </div>
+      <TablePanel view={view} />
+    </div>
+  );
+}
+
+/** Laptop and iPad landscape only: everyone's face beside the phase, the eliminated greyed. */
+function TablePanel({ view }: { view: PlayerView }) {
+  const alive = view.players.filter((p) => p.alive).length;
+  return (
+    <aside className="table-panel" aria-label="The table">
+      <div className="flex items-baseline justify-between gap-4">
+        <h2 className="display text-[1.8rem]">The table</h2>
+        <span className="tabular text-[1.05rem] font-semibold">
+          {alive}
+          <span className="text-ivory-dim"> of {view.players.length} still in</span>
+        </span>
+      </div>
+      <ul className="seat-grid is-big mt-5">
+        {view.players.map((p) => (
+          <li key={p.id}>
+            <PlayerTile player={p} me={p.id === view.me.id} dead={!p.alive}>
+              <span className="seat-tag">{!p.alive ? "out" : p.id === view.me.id ? "you" : p.host ? "host" : p.bot ? "bot" : ""}</span>
+            </PlayerTile>
+          </li>
+        ))}
+      </ul>
+    </aside>
   );
 }
 
@@ -274,7 +302,8 @@ function HostLobby({ view }: { view: PlayerView }) {
     } catch {}
   };
   return (
-    <section className="flex flex-1 flex-col pt-3">
+    <section className="lobby-split flex flex-1 flex-col pt-3">
+      <div className="lobby-left">
       <p className="text-[1rem] font-semibold text-gold">
         You&rsquo;re the host, {view.me.name}
         <HostBadge />
@@ -301,8 +330,10 @@ function HostLobby({ view }: { view: PlayerView }) {
           </button>
         </div>
       </div>
+      </div>
 
-      <div className="mt-8 flex items-baseline justify-between gap-4">
+      <div className="lobby-right">
+      <div className="mt-8 flex items-baseline justify-between gap-4 lg:mt-0">
         <h2 className="display text-[2rem]">At the table</h2>
         <span className="tabular text-[1.2rem] font-semibold">
           {n}
@@ -327,6 +358,7 @@ function HostLobby({ view }: { view: PlayerView }) {
         </a>{" "}
         on it. It shows the code, the timer and the story, without any controls.
       </p>
+      </div>
     </section>
   );
 }
@@ -379,13 +411,16 @@ function HostStrip({ view }: { view: PlayerView }) {
 function Lobby({ view }: { view: PlayerView }) {
   const mine = view.players.find((p) => p.id === view.me.id);
   return (
-    <section className="flex flex-1 flex-col justify-center">
+    <section className="lobby-split flex flex-1 flex-col justify-center">
+      <div className="lobby-left">
       <h1 className="display text-[clamp(2.4rem,11vw,3.4rem)]">You&rsquo;re in, {view.me.name}</h1>
       <p className="mt-4 text-[1.1rem] text-ivory-dim">
         The host starts the game once 4 to 15 players have joined. Join the voice room below to talk while you wait.
       </p>
       {mine && <div className="mt-8"><CharacterPreview player={mine} /></div>}
-      <p className="mt-10 font-semibold">{view.players.length} at the table</p>
+      </div>
+      <div className="lobby-right">
+      <p className="mt-10 font-semibold lg:mt-0">{view.players.length} at the table</p>
       <ul className="seat-grid mt-3">
         {view.players.map((p) => (
           <li key={p.id}>
@@ -395,6 +430,7 @@ function Lobby({ view }: { view: PlayerView }) {
           </li>
         ))}
       </ul>
+      </div>
     </section>
   );
 }
