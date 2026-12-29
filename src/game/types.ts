@@ -146,6 +146,8 @@ export interface VoiceRules {
   canTalk: boolean;
   /** The host has muted me (alone, or with "Mute everyone"). I can still listen. */
   hostMuted: boolean;
+  /** Bots at this table listen in voice: what I say is sent to a speech service (ElevenLabs or Sarvam). */
+  botsListen?: boolean;
 }
 
 export interface PublicChat {
@@ -230,6 +232,8 @@ export interface ClientToServer {
   /** epoch: the admission being left; a Leave for an older one is ignored. */
   "voice:leave": (p?: { epoch?: number }) => void;
   "voice:mute": (p: { muted: boolean }) => void;
+  /** One finished sentence from this player's mic, for the bots to hear (only while bots are in voice). */
+  "voice:utterance": (p: { audio: ArrayBuffer; mime: string }) => void;
   /** toEpoch: the receiver's voice session this message is meant for; stale ones are dropped. */
   "voice:signal": (p: { to: string; toEpoch: number; data: VoiceSignal }) => void;
   /** Host moderation: stop one player (or everyone but the host) from being heard. */
@@ -258,6 +262,8 @@ export interface ServerToClient {
   "voice:signal": (p: { from: string; fromEpoch: number; data: VoiceSignal }) => void;
   /** This tab's voice session ended elsewhere (another tab joined voice for the same seat). */
   "voice:ended": () => void;
+  /** A bot speaks in the voice room: a short clip (WAV or MP3) in its own voice. */
+  "bot:say": (p: { botId: string; text: string; audio: ArrayBuffer | Uint8Array; mime: string }) => void;
 }
 
 export type VoiceSignal =

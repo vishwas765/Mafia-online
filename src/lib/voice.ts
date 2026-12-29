@@ -151,6 +151,7 @@ export class VoiceClient {
     socket.on("disconnect", this.onDisconnectReason);
     socket.on("kicked", this.onKicked);
     socket.on("voice:ended", this.onEndedElsewhere);
+    socket.on("bot:say", this.onBotSay);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisible);
   }
 
@@ -239,6 +240,7 @@ export class VoiceClient {
 
   setDeafened(deafened: boolean) {
     this.set({ deafened });
+    if (deafened) for (const id of [...this.botClips.keys()]) this.endBotClip(id);
     this.applyRules();
   }
 
@@ -273,7 +275,7 @@ export class VoiceClient {
   }
   /** Who the server says is in voice, as this phone last heard it. */
   debugMembers() {
-    return (this.view?.players ?? []).filter((p) => p.voice).map((p) => ({ id: p.id, name: p.name, epoch: p.voice!.epoch }));
+    return (this.view?.players ?? []).filter((p) => p.voice && !p.bot).map((p) => ({ id: p.id, name: p.name, epoch: p.voice!.epoch }));
   }
   debugEvents() {
     return this.events.slice();
@@ -422,7 +424,7 @@ export class VoiceClient {
   private expected() {
     const v = this.view;
     if (!v) return new Map<string, number>();
-    return new Map(v.players.filter((p) => p.voice && p.id !== this.meId).map((p) => [p.id, p.voice!.epoch]));
+    return new Map(v.players.filter((p) => p.voice && !p.bot && p.id !== this.meId).map((p) => [p.id, p.voice!.epoch]));
   }
 
   /** Make the links we have match who is in the voice room. Only the lower id ever calls. */
@@ -798,6 +800,109 @@ export class VoiceClient {
     if (n !== this.snap.recovering) this.set({ recovering: n });
   }
 
+  /* ---------------- talking bots ---------------- */
+  // Bots are not WebRTC peers. While a bot sits in voice, this phone records one sentence at a time
+  // while I'm talking (never at night, never muted) and sends it to the server; the server answers with
+  // a bot's clip, played here only if the server says I may hear that bot.
+
+  private rec: MediaRecorder | null = null;
+  private recChunks: Blob[] = [];
+  private recStart = 0;
+  private recLastVoice = 0;
+  private recSend = false;
+  private botClips = new Map<string, { el: HTMLAudioElement; url: string; analyser: AnalyserNode | null; node: MediaElementAudioSourceNode | null }>();
+
+  private botsListening() {
+    const v = this.view;
+    if (!v || this.snap.status !== "on" || this.snap.muted || v.voice.hostMuted || !v.voice.canTalk) return false;
+    if (!["lobby", "dawn", "day", "vote", "result", "over"].includes(v.phase)) return false;
+    const me = v.players.find((p) => p.id === this.meId);
+    if (!me || (!me.alive && v.phase !== "lobby" && v.phase !== "over")) return false;
+    return v.players.some((p) => p.bot && p.voice) && typeof MediaRecorder !== "undefined" && !!this.local;
+  }
+
+  /** Runs with the meter: start a recording when I start talking, send it after a short pause. */
+  private listenForBots() {
+    if (!this.botsListening()) return this.stopUtterance(false);
+    const now = Date.now();
+    const talking = this.level(this.localAnalyser) > 0.05;
+    if (talking) this.recLastVoice = now;
+    if (!this.rec && talking) {
+      const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((m) => MediaRecorder.isTypeSupported?.(m));
+      try {
+        const rec = new MediaRecorder(this.local!, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+        this.recChunks = [];
+        rec.ondataavailable = (e) => e.data.size && this.recChunks.push(e.data);
+        rec.onstop = () => void this.sendUtterance(rec);
+        rec.start(250);
+        this.rec = rec;
+        this.recStart = now;
+      } catch {
+        this.rec = null;
+      }
+      return;
+    }
+    if (this.rec && (now - this.recLastVoice > 800 || now - this.recStart > 12000)) this.stopUtterance(true);
+  }
+
+  private stopUtterance(send: boolean) {
+    const rec = this.rec;
+    if (!rec) return;
+    this.rec = null;
+    this.recSend = send && Date.now() - this.recStart > 600; // a cough or a click is not a sentence
+    try {
+      if (rec.state !== "inactive") rec.stop();
+    } catch {}
+  }
+
+  private async sendUtterance(rec: MediaRecorder) {
+    const chunks = this.recChunks;
+    this.recChunks = [];
+    if (!this.recSend || !chunks.length) return;
+    const mime = (rec.mimeType || chunks[0].type || "audio/webm").toLowerCase();
+    const blob = new Blob(chunks, { type: mime });
+    if (blob.size < 1500 || blob.size > 600_000) return;
+    this.socket.emit("voice:utterance", { audio: await blob.arrayBuffer(), mime });
+  }
+
+  private onBotSay = (p: { botId: string; text: string; audio: ArrayBuffer | Uint8Array; mime: string }) => {
+    if (this.snap.status !== "on" || this.snap.deafened || this.view?.phase === "night") return;
+    this.endBotClip(p.botId);
+    const bytes = p.audio instanceof Uint8Array ? p.audio : new Uint8Array(p.audio);
+    const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: p.mime || "audio/wav" }));
+    const el = new Audio(url);
+    let node: MediaElementAudioSourceNode | null = null;
+    let analyser: AnalyserNode | null = null;
+    if (this.ctx) {
+      try {
+        node = this.ctx.createMediaElementSource(el);
+        analyser = this.ctx.createAnalyser();
+        analyser.fftSize = 512;
+        node.connect(analyser);
+        analyser.connect(this.ctx.destination);
+      } catch {
+        node = analyser = null;
+      }
+    }
+    this.botClips.set(p.botId, { el, url, analyser, node });
+    el.onended = el.onerror = () => this.endBotClip(p.botId, el);
+    void this.ctx?.resume().catch(() => {});
+    el.play().catch(() => this.set({ playBlocked: true }));
+    this.note(`bot ${p.botId} says`);
+  };
+
+  private endBotClip(id: string, only?: HTMLAudioElement) {
+    const c = this.botClips.get(id);
+    if (!c || (only && c.el !== only)) return;
+    this.botClips.delete(id);
+    try {
+      c.el.pause();
+      c.node?.disconnect();
+      c.analyser?.disconnect();
+    } catch {}
+    URL.revokeObjectURL(c.url);
+  }
+
   /* ---------------- who is talking ---------------- */
 
   private analyse(stream: MediaStream) {
@@ -825,7 +930,7 @@ export class VoiceClient {
   private bandBuf: Uint8Array<ArrayBuffer> | null = null;
   /** The live voice of one person as four bands, low to high, each 0..1 (fills `out`; false if silent or unknown). */
   bands(id: string, out: Float32Array) {
-    const a = id === this.meId ? (this.snap.muted ? null : this.localAnalyser) : this.peers.get(id)?.analyser ?? null;
+    const a = id === this.meId ? (this.snap.muted ? null : this.localAnalyser) : this.peers.get(id)?.analyser ?? this.botClips.get(id)?.analyser ?? null;
     if (!a || this.view?.phase === "night") return false;
     if (!this.bandBuf || this.bandBuf.length !== a.frequencyBinCount) this.bandBuf = new Uint8Array(a.frequencyBinCount);
     a.getByteFrequencyData(this.bandBuf);
@@ -847,7 +952,9 @@ export class VoiceClient {
     if (this.view && this.view.phase !== "night") {
       if (!this.snap.muted && !this.view.voice.hostMuted && this.view.voice.canTalk && this.level(this.localAnalyser) > 0.04) now.add(this.meId);
       for (const p of this.peers.values()) if (p.recv && !this.snap.deafened && this.level(p.analyser) > 0.04) now.add(p.id);
+      for (const [id, c] of this.botClips) if (!c.el.paused && (!c.analyser || this.level(c.analyser) > 0.02)) now.add(id);
     }
+    this.listenForBots();
     const before = this.snap.speaking;
     if (now.size !== before.size || [...now].some((x) => !before.has(x))) this.set({ speaking: now });
   };
@@ -881,6 +988,8 @@ export class VoiceClient {
     this.meterTimer = this.watchTimer = null;
   }
   private stopMedia() {
+    this.stopUtterance(false);
+    for (const id of [...this.botClips.keys()]) this.endBotClip(id);
     this.local?.getTracks().forEach((t) => t.stop());
     this.local = null;
     void this.ctx?.close().catch(() => {});

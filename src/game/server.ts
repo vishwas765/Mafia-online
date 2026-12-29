@@ -164,6 +164,12 @@ export function attachGame(io: IO, joinBase: () => string) {
           }
         }
       );
+      // a bot speaks: send its clip to every phone in voice that may hear it
+      s.room.onBotSay = (botId, text, clip) => {
+        for (const [pid, sid] of s.voiceSockets) {
+          if (s.room.botHeardBy(botId, pid)) io.to(sid).emit("bot:say", { botId, text, audio: clip.audio, mime: clip.mime });
+        }
+      };
       rooms.set(code, s);
 
       // "Host and play": the host takes the first seat and plays from this device
@@ -312,6 +318,13 @@ export function attachGame(io: IO, joinBase: () => string) {
       seat!.room.voiceLeave(playerId!);
     });
     socket.on("voice:mute", (p) => holdsVoice() && seat!.room.voiceMute(playerId!, !!p?.muted));
+    socket.on("voice:utterance", (p) => {
+      const raw = p?.audio as unknown;
+      if (!holdsVoice() || !p || !(Buffer.isBuffer(raw) || raw instanceof ArrayBuffer) || typeof p.mime !== "string") return;
+      const audio = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+      if (audio.length < 1500 || audio.length > 600_000 || !/^audio\/(webm|ogg|mp4)/.test(p.mime)) return;
+      void seat!.room.hearUtterance(playerId!, audio, p.mime).catch(() => {});
+    });
     socket.on("voice:signal", (p) => {
       if (!holdsVoice() || !p || typeof p.to !== "string" || !p.data) return;
       const { room } = seat!;

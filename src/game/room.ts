@@ -3,6 +3,7 @@
  * Phones and the host screen only ever receive views built by hostView() / playerView().
  */
 import { bots, faceIndex } from "./portraits";
+import { botVoiceEnabled, pickResponder, replyTo, speak, speakable, transcribe, type Clip } from "./bot-voice";
 import { BOT_NAMES, botLine, chooseNight, chooseVote, type ChatLine, type Personality } from "./bots";
 import { dealRoles, minPlayersFor, roleCounts } from "./roles";
 import {
@@ -77,6 +78,21 @@ export class Room {
   chat: ChatLine[] = [];
   private checks = new Map<string, { round: number; target: string; isMafia: boolean }[]>();
   private botTimers: ReturnType<typeof setTimeout>[] = [];
+  /** What players said in the voice room, as the bots heard it (public: everyone in voice heard it too). */
+  heard: { name: string; text: string; round: number; at: number }[] = [];
+  /** The language the table was last heard speaking, for bots' own day lines. */
+  private tableLang = "en-IN";
+  /** Turn-taking: one bot talks at a time, and not over a fresh human sentence. */
+  private botTalkUntil = 0;
+  private botQueue: Promise<void> = Promise.resolve();
+  private botLastSpoke = new Map<string, number>();
+  private matchNo = 0;
+  private get botMoment() {
+    return `${this.matchNo}:${this.phase}:${this.round}`;
+  }
+  private lastHeardAt = new Map<string, number>();
+  /** Set by the server: play this bot's clip to everyone allowed to hear it. */
+  onBotSay: ((botId: string, text: string, clip: Clip) => void) | null = null;
 
   constructor(
     code: string,
@@ -280,6 +296,7 @@ export class Room {
   start() {
     if (!this.canStart) return;
     this.matchId = crypto.randomUUID();
+    this.forgetBotTalk();
     const roles = dealRoles(this.players.length, this.settings.mafiaCount);
     this.players.forEach((p, i) => {
       p.role = roles[i];
@@ -452,6 +469,7 @@ export class Room {
           if (this.round !== round || !b.alive || (this.phase !== "day" && this.phase !== "vote")) return;
           this.chat.push({ id: id(), botId: b.id, name: b.name, round, ...line });
           this.touch();
+          this.botSays(b, line.text, this.tableLang);
         });
       }
     }
@@ -581,6 +599,7 @@ export class Room {
     this.clearTimer();
     this.clearBots();
     this.chat = [];
+    this.forgetBotTalk();
     this.phase = "lobby";
     this.round = 0;
     // people who left drop off; the host's own seat always stays
@@ -600,6 +619,81 @@ export class Room {
   destroy() {
     this.clearTimer();
     this.clearBots();
+  }
+
+  /* ---------------- talking bots (bot-voice.ts) ---------------- */
+
+  /** A new match: bots forget what was said, and nothing queued from before may still play. */
+  private forgetBotTalk() {
+    this.matchNo++;
+    this.heard = [];
+    this.botLastSpoke.clear();
+    this.lastHeardAt.clear();
+    this.botTalkUntil = 0;
+  }
+
+  /** Bots sit in the voice room whenever a person is in it and speech is set up. */
+  botsInVoice() {
+    return botVoiceEnabled() && this.bots.length > 0 && [...this.voice.keys()].some((id) => !this.byId(id)?.bot);
+  }
+  /** Phases where bots talk out loud. At night and during the card reveal they stay quiet. */
+  private botsMayTalk() {
+    return ["lobby", "dawn", "day", "vote", "result", "over"].includes(this.phase);
+  }
+  /** May this bot's voice reach this listener? (A bot's voice is public while it is alive.) */
+  botHeardBy(botId: string, listenerId: string) {
+    const b = this.byId(botId), l = this.byId(listenerId);
+    if (!b?.bot || !l || l.bot || !this.voice.has(l.id)) return false;
+    if (this.isHostMuted(b.id)) return false;
+    if (this.phase === "lobby" || this.phase === "over") return true;
+    return b.alive;
+  }
+
+  /** A player finished a sentence in the voice room: bots hear it, and one may answer. */
+  async hearUtterance(pid: string, audio: Buffer, mime: string) {
+    const p = this.byId(pid);
+    const v = this.voice.get(pid);
+    if (!p || p.bot || !v || v.muted || this.isHostMuted(pid) || !this.botsInVoice() || !this.botsMayTalk()) return;
+    if (this.phase !== "lobby" && this.phase !== "over" && !p.alive) return; // bots don't hear players who are out
+    const now = Date.now();
+    if (now - (this.lastHeardAt.get(pid) ?? 0) < 1500) return; // at most one sentence every 1.5 s per person
+    this.lastHeardAt.set(pid, now);
+    const heardAt = this.botMoment;
+    const heard = await transcribe(audio, mime);
+    if (!heard || heard.text.length < 2) return;
+    const lang = speakable(heard.lang);
+    this.tableLang = lang;
+    const moment = this.botMoment;
+    if (moment !== heardAt) return; // the phase moved on while we were transcribing
+    const round = this.round;
+    this.heard.push({ name: p.name, text: heard.text.slice(0, 300), round, at: Date.now() });
+    if (this.heard.length > 40) this.heard.shift();
+    const eligible = this.bots.filter((b) => (b.alive || this.phase === "lobby" || this.phase === "over") && !this.isHostMuted(b.id));
+    const bot = pickResponder(this, heard.text, eligible, this.botLastSpoke);
+    if (!bot) return;
+    this.botLastSpoke.set(bot.id, Date.now()); // claim the turn now, so two sentences don't pick the same bot twice
+    const line = await replyTo(this, bot, p.name, heard.text, lang);
+    if (!line || this.botMoment !== moment || !this.botsMayTalk()) return;
+    this.botSays(bot, line, lang, moment);
+  }
+
+  /** Queue a bot's line: synthesised now, played when nobody else (bot) is talking. */
+  private botSays(bot: Player, text: string, lang: string, moment = this.botMoment) {
+    if (!this.botsInVoice() || !this.botsMayTalk() || moment !== this.botMoment) return;
+    const clip = speak(bot, text, lang);
+    // checked again right before it plays: a line made for the discussion never plays in the vote or at night
+    const stillNow = () => moment === this.botMoment && this.botsMayTalk() && !!this.onBotSay && !this.isHostMuted(bot.id) && (bot.alive || this.phase === "lobby" || this.phase === "over");
+    this.botQueue = this.botQueue.then(async () => {
+      const wav = await clip;
+      if (!wav || !stillNow()) return;
+      const wait = this.botTalkUntil - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (!stillNow()) return;
+      if (wait > 4000 && Date.now() - (this.botLastSpoke.get(bot.id) ?? 0) > 20000) return; // stale by now
+      this.botTalkUntil = Date.now() + wav.seconds * 1000 + 450;
+      this.botLastSpoke.set(bot.id, Date.now());
+      this.onBotSay!(bot.id, text, wav);
+    }).catch(() => {});
   }
 
   /* ---------------- voice room ---------------- */
@@ -630,7 +724,7 @@ export class Room {
   }
   hostMute(pid: string, muted: boolean) {
     const p = this.byId(pid);
-    if (!p || p.bot || pid === this.hostPlayerId) return;
+    if (!p || pid === this.hostPlayerId) return; // bots can be muted too: a muted bot stops talking
     if (muted) this.hostMuted.add(pid);
     else this.hostMuted.delete(pid);
     this.touch();
@@ -673,7 +767,8 @@ export class Room {
     else if (this.phase === "night") note = "Night. Voice stays on and is public: the whole table hears you.";
     const hostMuted = this.isHostMuted(pid);
     if (hostMuted) note = "Muted by the host. You can still listen.";
-    return { links, note, canTalk, hostMuted };
+    const botsListen = botVoiceEnabled() && this.bots.length > 0;
+    return { links, note, canTalk, hostMuted, ...(botsListen ? { botsListen } : {}) };
   }
 
   /* ---------------- views ---------------- */
@@ -700,7 +795,11 @@ export class Room {
       ...(p.bot ? { bot: true } : {}),
       ...((showAll || this.revealed.has(p.id)) && p.role ? { role: p.role } : {}),
       ...(p.id === this.hostPlayerId ? { host: true } : {}),
-      ...(this.voice.has(p.id) ? { voice: { ...this.voice.get(p.id)!, hostMuted: this.isHostMuted(p.id) } } : {}),
+      ...(this.voice.has(p.id)
+        ? { voice: { ...this.voice.get(p.id)!, hostMuted: this.isHostMuted(p.id) } }
+        : p.bot && p.alive && this.botsInVoice()
+          ? { voice: { epoch: 0, muted: false, hostMuted: this.isHostMuted(p.id) } }
+          : {}),
     }));
   }
 

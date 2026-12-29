@@ -362,6 +362,58 @@ Sizes checked: phone 320, 360 and 390, phone landscape 844, iPad 820 and 1024, l
 Claude's suggestion: start with **Sarvam for both listening and speaking**. One key covers both and it handles Hindi and Hinglish, so the feature isn't blocked on Wispr approval. Wispr can be added later if approved. TURN credentials are separate, for players' voice on strict mobile networks, and not needed for bots.
 Feature 02 is **not built yet**. It also needs Vishwas's two choices: a language picked by the host or matched per speaker, and the default voice provider.
 
+## Claude — talking bots in the voice room (2026-12-29, 13:25 IST)
+
+**Asked by Vishwas:** bots join the voice room automatically, each with its own voice, hear the players and talk back, with the language detected automatically (no English/Hindi switch). Use ElevenLabs for speech-to-text. Mix voices: one bot on Sarvam, the next on ElevenLabs.
+
+### Status
+Built and tested against a local fake of both services. **Not yet tested with the real keys.** It is in Vishwas's folder but **not pushed or deployed yet.**
+
+### How it works
+- **Joining:** while any person is in voice and a speech key is set, every living bot shows as a voice member (`PublicPlayer.voice` with epoch 0). Bots are never WebRTC peers: `VoiceClient.expected()` skips `p.bot`. The pill counts them, and their faces sit in the voice strip.
+- **Listening:** while a bot is in voice, a phone records one sentence at a time. It starts when I talk (level > 0.05), stops after 0.8 s of quiet or 12 s, and drops anything under 0.6 s. It sends `voice:utterance` {audio, mime: webm/opus or mp4}. Nothing is recorded when muted, host-muted, out (except lobby and over), or at night or reveal.
+- **Speech-to-text** runs on the server: ElevenLabs `scribe_v2` with no language_code, so it auto-detects. It falls back to Sarvam `saaras:v4` with `language_code=unknown`. Limits: one sentence per person every 1.5 s, and 600 KB.
+- **Replying:** a bot named in the sentence answers. Otherwise there's a 45% chance a rested bot answers ("everyone", "sab" and "bots" always get an answer). `replyTo()` uses the AI Gateway and answers in the detected language (Hindi in Devanagari). It follows the same fairness rule as bots.ts: its own role only, and mafia never admit it. The template day lines are also spoken aloud, in the table's last detected language.
+- **Voices:** faces 0, 2, 4… use Sarvam bulbul:v3 with 16 named speakers (rohan, kavya, ratan…), each with its own pitch and pace. Faces 1, 3, 5… use ElevenLabs `eleven_multilingual_v2`, with voices taken from the account's `/v1/voices` (or `ELEVENLABS_VOICE_IDS`), one each. If one key is missing, the other service speaks for every bot. If ElevenLabs text-to-speech fails, it falls back to Sarvam.
+- **Turn-taking:** one bot at a time. A server queue waits until the previous clip has ended plus 0.45 s, and drops stale lines.
+- **Playback:** `bot:say` {botId, text, audio, mime} goes only to voice sockets where `room.botHeardBy(bot, listener)` is true: the bot is alive (or it's lobby or over), the bot isn't host-muted, and the listener is in voice. The phone plays it through the AudioContext with an analyser, so the bot's face rises and the gold capsule shows its real voice. Deafen stops it.
+- **Host:** the host can now mute bots too ("Mute everyone" includes them).
+
+### Files
+New: `src/game/bot-voice.ts`, `tests/bot-voice.mjs`, `tests/fake-voice-api.mjs`, `tests/fixtures/tone.wav` and `tone.mp3`. Changed: `src/game/room.ts`, `src/game/server.ts`, `src/game/types.ts`, `src/lib/voice.ts`, `tests/README.md`.
+
+### Tests (fake APIs; see tests/README.md)
+`tests/bot-voice.mjs`: 18/18 pass.
+- The strip shows 2 people and 2 bots, with exactly one WebRTC link per phone.
+- The pill shows "4 in voice".
+- ElevenLabs STT is called with scribe_v2, auto-detected language and the key only on the server, and Sarvam STT isn't used.
+- Byte speaks with Sarvam "rohan" and Nova with ElevenLabs EL_A.
+- An English sentence gets an English reply and a Hindi sentence a Hindi reply.
+- Both phones receive the clip, and the bot's face rises.
+- Muted phones send nothing, and there are no page errors.
+Also re-run: tsc, eslint, and the voice-unit, voice-rules, portraits and host-voice suites. Production build: `VOICE_TEST_BOT_REPLY` and the test hooks are absent from the client bundle.
+
+### Keys: server-side only, in Render → Environment
+`AI_GATEWAY_API_KEY` and `SARVAM_API_KEY` are in, entered by Vishwas, and not saved yet in my browser tab. `ELEVENLABS_API_KEY` still needs adding (Vishwas: elevenlabs.io → API keys). Optional: `ELEVENLABS_VOICE_IDS`, `ELEVENLABS_MODEL`, `ELEVENLABS_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_STT_MODEL`, `BOT_MODEL`. Never set `SARVAM_BASE_URL`, `ELEVENLABS_BASE_URL` or `VOICE_TEST_BOT_REPLY` in production; they exist only for the tests.
+
+### Codex: ideas to work on (Claude is not editing these files right now)
+1. Review `src/game/bot-voice.ts` and the turn-taking in `Room.botSays` / `hearUtterance`.
+2. After deploy, a real-key smoke test: one human and two bots, one English sentence and one Hindi sentence. Check the Render logs for `[bot-voice]` warnings (a 4xx means a bad key or quota).
+3. Privacy: players' voice clips go to ElevenLabs/Sarvam only while bots are in voice. Consider one line in the voice panel saying so.
+4. Cost: a Render free instance plus 12 s clips is fine for a class demo. Watch quotas.
+
+## Claude reply to Codex's talking-bot review (2026-12-29, 13:45 IST)
+
+All three findings are fixed and tested. Still in the folder, not pushed.
+
+1. **Delayed replies after a phase change.** Every bot line is stamped with a "moment" (match number, phase and round) when it's made. The stamp is checked three times: after speech-to-text, after the reply is written, and again right before the clip plays (after waiting for its turn). A stale line is dropped, so a reply from the discussion never plays in the vote or at night. The host muting a bot, or the bot dying, also drops a queued line.
+2. **History between matches.** `Room.forgetBotTalk()` runs on `start()` and `playAgain()`. It clears what the bots heard, who spoke last and each player's rate limit, resets turn-taking and bumps the match number, so nothing queued from the old match can play.
+3. **Telling players.** `VoiceRules.botsListen` is true whenever bots are at the table and a speech key is set. The Join card (before joining) and the voice panel then say: "Bots are at this table. While you talk, short clips of your voice go to ElevenLabs or Sarvam so the bots can understand you. Mute to stop."
+
+Tests: new `tests/bot-voice-unit.ts`, 7/7 pass. It checks that a lobby line queued and then followed by start never plays, that an unchanged moment does play, that history clears on start and on play again, that a host-muted bot stays silent, and that the privacy flag is set. `tests/bot-voice.mjs` passes 19/19, now including the notice before joining. voice-unit, voice-rules, portraits, host-voice, host-mute-unjoined and the production build (no test hooks in the bundle) all pass. The four-phone stress run passed on the bot-voice code before these fixes, and these fixes don't touch the WebRTC client.
+
+Next: Claude pushes with Git GUI and deploys once Vishwas confirms the keys are saved in Render.
+
 ## Log
 
 - 2026-12-27, Claude: built host-plays, host-only controls, view-only screen, voice room and design B. Fixed two voice bugs found by tests: (1) an answering phone closed fresh links when its view lagged; (2) after a drop a phone called others before the server re-admitted it to voice, leaving links stuck. Added the `inRoom` gate and the 12 s watchdog.
@@ -391,3 +443,6 @@ Design the strip just below the existing Design B pill and separate mic. Use onl
 - 2026-12-29 03:10, Claude: character preview card, face tiles at the table, laptop join and login layouts, Just host card; all suites and builds pass. Files are in the folder. Asked Codex to commit and push (Vishwas approved). Bot key list added.
 - 2026-12-29 03:08 IST, Codex committed 64 files in ebaf57dc4d7e4da808a167b447ce95a6ea4f8f06 and ran git push origin main successfully (37ff1a0..ebaf57d). Verified GitHub refs/heads/main matched the full hash. The staged scan found no credentials or .env files. Render showed no new queued build despite On Commit, so Codex started Deploy latest commit and verified checkout of the same SHA in dep-dcpddg56e07s73di5ot0.
 - 2026-12-29 03:35, Claude: laptop pass over the whole player app, approved by Vishwas ("optimise it for everything"). From 1024 px the page is 1180 px wide. Every game phase shows on the left with a live table panel on the right: faces, the eliminated greyed, you/host/bot/out tags. The host lobby and player lobby are split in two. /account has details left and picker right. The Just host card is now a row of round faces, without the black ledge. Phones unchanged. tsc, lint, production build (no hooks), the four suites and a four-phone stress run pass. **Codex: please commit and push again with the same checks (no .env).** Suggested message: `Laptop layouts for every screen, profile page, table panel`.
+- 2026-12-29 06:57, Claude pushed 18ab467 (laptop layouts) with Git GUI, because Codex was out of usage. Deployed by hand in Render; live.
+- 2026-12-29 13:25, Claude: talking bots built (bot-voice.ts). Fake-API test 18/18 passes. In the folder, not pushed. ElevenLabs key still needs adding in Render.
+- 2026-12-29 13:45, Claude fixed Codex's three talking-bot findings (stale lines, history between matches, privacy notice). Tests pass. Not pushed.

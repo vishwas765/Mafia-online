@@ -300,6 +300,7 @@ export function VoiceIsland({ view }: { view: PlayerView }) {
             <p role="status" className="text-[0.95rem] leading-snug">
               <span className="font-semibold">Voice room</span>
               <span className="text-ivory-dim"> · {note}</span>
+              {view.voice.botsListen && <BotsListenNote className="mt-2" />}
               {live && snap.recovering > 0 && (
                 <span className="block text-ivory-dim">
                   Reconnecting {snap.recovering} {snap.recovering === 1 ? "player" : "players"}.
@@ -380,6 +381,15 @@ export function VoiceIsland({ view }: { view: PlayerView }) {
 }
 
 /** Before joining: one quiet card at the bottom with the Join button. Gone once you're in. */
+/** Said wherever you join or use voice while bots are at the table: your clips leave this phone. */
+function BotsListenNote({ className = "" }: { className?: string }) {
+  return (
+    <span className={`block text-[0.85rem] leading-snug text-ivory-dim ${className}`}>
+      Bots are at this table. While you talk, short clips of your voice go to ElevenLabs or Sarvam so the bots can understand you. Mute to stop.
+    </span>
+  );
+}
+
 export default function VoiceJoin({ view }: { view: PlayerView }) {
   const snap = useVoice(view);
   const v = voice();
@@ -398,6 +408,7 @@ export default function VoiceJoin({ view }: { view: PlayerView }) {
         <p role="status" className={`min-w-0 flex-1 text-[0.95rem] leading-snug ${snap.error ? "text-danger" : ""}`}>
           <span className="block font-semibold text-ivory">Voice room</span>
           <span className={snap.error ? "" : "text-ivory-dim"}>{status}</span>
+          {view.voice.botsListen && !snap.error && <BotsListenNote className="mt-1" />}
         </p>
         <RoundButton label={snap.status === "starting" ? "Joining" : "Join"} tone="join" disabled={snap.status === "starting"} onClick={() => void v.start()}>
           <Phone />

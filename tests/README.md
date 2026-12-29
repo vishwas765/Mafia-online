@@ -19,3 +19,12 @@ Four-phone browser stress test (needs a TEST build, Chrome and `playwright-core`
 The test build exposes window.__voiceDebug, __voiceStats and __dropSocket. A normal `npm run build`
 leaves them out completely (next.config.ts sets NEXT_PUBLIC_VOICE_TEST to "").
 Never deploy a test build.
+
+Talking bots (no real keys needed; a local fake of Sarvam and ElevenLabs answers):
+
+    node tests/fake-voice-api.mjs &
+    NEXT_PUBLIC_VOICE_TEST=1 npm run build
+    SARVAM_API_KEY=test-sarvam ELEVENLABS_API_KEY=test-eleven SARVAM_BASE_URL=http://127.0.0.1:3999 \
+      ELEVENLABS_BASE_URL=http://127.0.0.1:3999/v1 VOICE_TEST_BOT_REPLY="Okay, I am listening" PORT=3123 npm start
+    node tests/bot-voice.mjs
+    npx tsx tests/bot-voice-unit.ts   # stale lines, history cleared between matches, host mute (fake API still running)
